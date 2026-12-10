@@ -1,0 +1,276 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d0f" />
+  <meta name="description" content="Deadfall Protocol — a 3D browser FPS. Hold the line against waves of zombies across three maps." />
+  <title>Deadfall Protocol — 3D Zombie FPS</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111418'/%3E%3Ccircle cx='11' cy='13' r='3' fill='%23c8d24a'/%3E%3Ccircle cx='21' cy='13' r='3' fill='%23c8d24a'/%3E%3Crect x='10' y='21' width='12' height='3' fill='%23a33'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 3D viewport mounts here -->
+    <div id="viewport"></div>
+
+    <!-- fullscreen fx layers -->
+    <div id="damageFlash"></div>
+    <div id="lowHealth"></div>
+    <div id="adsVignette"></div>
+
+    <!-- ======================= HUD ======================= -->
+    <div id="hud" class="hidden">
+      <div id="crosshair">
+        <span class="ch t"></span><span class="ch b"></span><span class="ch l"></span><span class="ch r"></span>
+        <span class="ch-dot"></span>
+      </div>
+      <div id="hitmarker"><span></span><span></span><span></span><span></span></div>
+
+      <div id="hudTopLeft">
+        <div id="healthWrap">
+          <div id="healthLabel">OPERATOR <span id="healthNum">100</span></div>
+          <div id="healthBarOuter"><div id="healthBar"></div><div id="healthGhost"></div></div>
+        </div>
+        <div id="staminaWrap"><div id="staminaBar"></div></div>
+      </div>
+
+      <div id="hudTopCenter">
+        <div id="waveLabel">WAVE 1</div>
+        <div id="remainingLabel">HOSTILES REMAINING 0</div>
+        <div id="intermission" class="hidden">NEXT WAVE IN <span id="intermissionTime">5</span></div>
+      </div>
+
+      <div id="hudTopRight">
+        <canvas id="minimap" width="168" height="168"></canvas>
+        <div id="scoreBox">
+          <div>KILLS <b id="killCount">0</b></div>
+          <div>SCORE <b id="scoreVal">0</b></div>
+        </div>
+      </div>
+
+      <div id="hudBottomLeft">
+        <div class="wslot" data-weapon="rifle"><span class="wkey">1</span> AR-15</div>
+        <div class="wslot" data-weapon="shotgun"><span class="wkey">2</span> M870</div>
+        <div class="wslot" data-weapon="pistol"><span class="wkey">3</span> M9</div>
+        <div id="flashlightHint" class="hidden">FLASHLIGHT <span class="k">F</span></div>
+      </div>
+
+      <div id="hudBottomRight">
+        <div id="reloadBarWrap" class="hidden"><div id="reloadBar"></div><span>RELOADING</span></div>
+        <div id="ammoWrap">
+          <span id="ammoMag">30</span>
+          <span id="ammoReserve">/ 150</span>
+        </div>
+        <div id="weaponName">AR-15 · AUTO</div>
+        <div id="fireHint"><span class="k">R</span> RELOAD&nbsp;&nbsp;<span class="k">RMB</span> AIM&nbsp;&nbsp;<span class="k">SHIFT</span> SPRINT</div>
+      </div>
+
+      <div id="pickupPrompt" class="hidden"></div>
+      <div id="toast"></div>
+      <div id="waveBanner" class="hidden">
+        <div id="waveBannerTitle">WAVE 1</div>
+        <div id="waveBannerSub">HOSTILES INBOUND</div>
+      </div>
+
+      <!-- touch controls (touch devices only) -->
+      <div id="touchUI" class="hidden">
+        <div id="joyBase"><div id="joyNub"></div></div>
+        <div id="touchBtns">
+          <button id="btnFire">FIRE</button>
+          <button id="btnJump">JUMP</button>
+          <button id="btnReload">RLD</button>
+          <button id="btnAim">AIM</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= MAIN MENU ======================= -->
+    <div id="menu">
+      <header id="menuHeader">
+        <div id="titleBlock">
+          <h1>DEADFALL <span>PROTOCOL</span></h1>
+          <p class="tagline">3D FPS · WAVE DEFENSE · HOLD THE LINE</p>
+        </div>
+        <div id="headerBtns">
+          <button id="btnMute" class="hbtn" title="Mute (M)">SOUND ON</button>
+          <button id="btnHelp" class="hbtn">HOW TO PLAY</button>
+        </div>
+      </header>
+
+      <main id="menuGrid">
+        <!-- Map select -->
+        <section class="panel" id="mapPanel">
+          <h2><span class="ph-num">01</span> SELECT MAP</h2>
+          <div id="mapCards">
+            <button class="map-card selected" data-map="city">
+              <span class="map-art city"></span>
+              <span class="map-meta">
+                <span class="map-name">DEAD CITY</span>
+                <span class="map-sub">DOWNTOWN RUINS</span>
+                <span class="map-desc">Overcast streets, blown-out towers and wrecks. Tight corners — watch the alleys.</span>
+                <span class="map-tags">Overcast · 90×90 m · <i class="stars">★★☆</i> Hot zone</span>
+                <span class="map-best" data-best="city"></span>
+              </span>
+            </button>
+            <button class="map-card" data-map="military">
+              <span class="map-art military"></span>
+              <span class="map-meta">
+                <span class="map-name">DUSTFALL COMPOUND</span>
+                <span class="map-sub">MILITARY OUTPOST</span>
+                <span class="map-desc">A desert base at golden hour. Open sight-lines, watchtowers and long-range lanes.</span>
+                <span class="map-tags">Golden hour · 100×100 m · <i class="stars">★☆☆</i> Warm-up</span>
+                <span class="map-best" data-best="military"></span>
+              </span>
+            </button>
+            <button class="map-card" data-map="campus">
+              <span class="map-art campus"></span>
+              <span class="map-meta">
+                <span class="map-name">WESTFIELD UNIVERSITY</span>
+                <span class="map-sub">UNIVERSITY CAMPUS</span>
+                <span class="map-desc">Autumn quad, clock tower and lecture halls. Open lawns funnel the horde — hold the fountain plaza.</span>
+                <span class="map-tags">Autumn afternoon · 90×90 m · <i class="stars">★★☆</i> Hot zone</span>
+                <span class="map-best" data-best="campus"></span>
+              </span>
+            </button>
+            <button class="map-card" data-map="graveyard">
+              <span class="map-art graveyard"></span>
+              <span class="map-meta">
+                <span class="map-name">HOLLOWCREEK</span>
+                <span class="map-sub">GRAVEYARD</span>
+                <span class="map-desc">Fog, dead trees and the old mausoleum. Visibility is poor — bring a flashlight (F).</span>
+                <span class="map-tags">Night · 80×80 m · <i class="stars">★★★</i> Nightmare</span>
+                <span class="map-best" data-best="graveyard"></span>
+              </span>
+            </button>
+          </div>
+          <div id="mapTips" class="tipbox">
+            <b>FIELD NOTES — DEAD CITY:</b> Shotgun rules the alleys. Barricaded cars make good last-stand corners; headshots pay triple.
+          </div>
+        </section>
+
+        <!-- Faces + loadout -->
+        <section class="panel" id="facePanel">
+          <h2><span class="ph-num">02</span> ZOMBIE FACES <small>upload on this site</small></h2>
+          <p class="panel-note"><b>Upload your 6 faces right here</b> — pick files, or drag &amp; drop images onto any slot. Any photo/PNG/JPG works: it's auto-cropped square, applied to the zombies instantly, and saved on this device so it's still here next visit. Use <b>▼ FILE</b> on a custom face to download it as <code>faceN.png</code> — commit that into <code>public/faces/</code> to ship it to every player on the deployed site.</p>
+          <div id="faceToolbar">
+            <button id="btnUploadAll" class="face-up-btn">▲ UPLOAD FACES (1–6 IMAGES)</button>
+            <span id="faceDropHint">…or drag &amp; drop onto a slot ↓</span>
+          </div>
+          <div id="faceGrid"></div>
+          <input type="file" id="faceUpload" accept="image/png,image/jpeg,image/webp" multiple class="hidden" />
+          <div id="faceStatus" class="tipbox">Faces: loading…</div>
+        </section>
+
+        <!-- Settings + controls -->
+        <section class="panel" id="settingsPanel">
+          <h2><span class="ph-num">03</span> SETTINGS &amp; CONTROLS</h2>
+          <div class="setting-row">
+            <label>Mouse sensitivity</label>
+            <input type="range" id="sensSlider" min="0.3" max="3" step="0.05" value="1" />
+            <span id="sensVal">1.00</span>
+          </div>
+          <div class="setting-row">
+            <label>Volume</label>
+            <input type="range" id="volSlider" min="0" max="1" step="0.05" value="0.8" />
+            <span id="volVal">80%</span>
+          </div>
+          <div class="setting-row">
+            <label>Graphics quality</label>
+            <select id="qualitySelect">
+              <option value="high" selected>High (shadows · retina)</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low (fast)</option>
+            </select>
+          </div>
+          <div id="controlsGrid">
+            <div><span class="k">W A S D</span> Move</div>
+            <div><span class="k">MOUSE</span> Look / aim</div>
+            <div><span class="k">LMB</span> Fire</div>
+            <div><span class="k">RMB</span> Aim down sights</div>
+            <div><span class="k">SHIFT</span> Sprint</div>
+            <div><span class="k">SPACE</span> Jump</div>
+            <div><span class="k">CTRL / C</span> Crouch</div>
+            <div><span class="k">R</span> Reload</div>
+            <div><span class="k">1 · 2 · 3 / WHEEL</span> Weapons</div>
+            <div><span class="k">F</span> Flashlight</div>
+            <div><span class="k">ESC</span> Pause</div>
+            <div><span class="k">M</span> Mute</div>
+          </div>
+          <ul class="tips">
+            <li>Headshots deal <b>3× damage</b>. Brutes soak rounds — flank them.</li>
+            <li>Zombies drop <b>ammo (green)</b> and <b>medkits (red)</b>. Pickups expire — move fast.</li>
+            <li>Health regenerates after 5s out of combat. Sprinting is loud and fast; crouching is quiet and steady.</li>
+          </ul>
+        </section>
+      </main>
+
+      <footer id="menuFooter">
+        <div id="deployBtnWrap">
+          <button id="btnPlay">▶ DEPLOY TO <span id="playMapName">DEAD CITY</span></button>
+          <div class="play-note">Desktop + mouse recommended · click captures your mouse (ESC to pause)</div>
+        </div>
+        <div class="foot-note">
+          Built with Three.js · Deploy free: push to GitHub → import on Vercel (config included).
+        </div>
+      </footer>
+    </div>
+
+    <!-- ======================= PAUSE ======================= -->
+    <div id="pauseScreen" class="overlay hidden">
+      <div class="overlay-card">
+        <h2>PAUSED</h2>
+        <p id="pauseStats">Wave 1 · Kills 0 · Score 0</p>
+        <button id="btnResume" class="big-btn">RESUME</button>
+        <button id="btnRestartRun" class="big-btn secondary">RESTART RUN</button>
+        <button id="btnQuitMenu" class="big-btn secondary">ABANDON OP → MENU</button>
+      </div>
+    </div>
+
+    <!-- ======================= GAME OVER ======================= -->
+    <div id="gameOverScreen" class="overlay hidden">
+      <div class="overlay-card">
+        <h2 class="dead">YOU DIED</h2>
+        <p id="deathSub">The horde overran the position.</p>
+        <div id="finalStats">
+          <div><span>WAVES SURVIVED</span><b id="fsWaves">0</b></div>
+          <div><span>KILLS</span><b id="fsKills">0</b></div>
+          <div><span>HEADSHOTS</span><b id="fsHeads">0</b></div>
+          <div><span>ACCURACY</span><b id="fsAcc">0%</b></div>
+          <div><span>SCORE</span><b id="fsScore">0</b></div>
+          <div><span>BEST</span><b id="fsBest">—</b></div>
+        </div>
+        <div id="newRecord" class="hidden">★ NEW RECORD ★</div>
+        <button id="btnRetry" class="big-btn">REDEPLOY</button>
+        <button id="btnGoMenu" class="big-btn secondary">BACK TO MENU</button>
+      </div>
+    </div>
+
+    <!-- help modal -->
+    <div id="helpModal" class="overlay hidden">
+      <div class="overlay-card wide">
+        <h2>HOW TO PLAY</h2>
+        <ol class="howto">
+          <li>Pick a map, then hit <b>DEPLOY</b>. Your mouse will be captured — press <b>ESC</b> any time to pause.</li>
+          <li>Waves of zombies pour in from the map edges. Survive each wave; every wave is bigger, faster and meaner.</li>
+          <li><b>Walkers</b> shamble · <b>Runners</b> sprint · <b>Crawlers</b> scurry low · <b>Brutes</b> (huge) shrug off damage. Always check your six.</li>
+          <li>Aim for the head: <b>3× damage</b> and a satisfying hit-marker. Shotgun up close, rifle at range, pistol when everything goes wrong.</li>
+          <li>Grab dropped <b>ammo</b> and <b>medkits</b> before they vanish. Use <b>F</b> for the flashlight on night maps.</li>
+          <li>Want <i>your</i> faces on the zombies? In the main menu (section 02) upload or drag-&amp;-drop up to 6 images — they're cropped square, applied instantly, and saved on this device.</li>
+        </ol>
+        <button id="btnCloseHelp" class="big-btn">GOT IT</button>
+      </div>
+    </div>
+
+    <!-- loading -->
+    <div id="loading">
+      <div class="load-card">
+        <div class="load-title">DEADFALL PROTOCOL</div>
+        <div class="load-bar-outer"><div id="loadBar"></div></div>
+        <div id="loadText">Loading zombie faces…</div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

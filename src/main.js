@@ -2,7 +2,7 @@
 // waves, pickups, HUD, minimap, menu/pause/game-over flow, touch controls.
 import * as THREE from 'three'
 import { buildMap, MAPS } from './maps.js'
-import { Zombie, ZOMBIE_TYPES, setFaceTextures, getFaceMaterials, setSlotOutfit, getSlotOutfit } from './zombie.js'
+import { Zombie, ZOMBIE_TYPES, setFaceTextures, getFaceMaterials, setSlotOutfit, getSlotOutfit, hasLOS } from './zombie.js'
 import { WEAPONS, WEAPON_ORDER, buildWeaponRig } from './weapons.js'
 import { Sfx } from './audio.js'
 import { loadFaceTextures, analyzeOutfit, FACE_COUNT } from './faces.js'
@@ -608,8 +608,8 @@ function updatePlayer(dt) {
   P.landDip = Math.max(0, P.landDip - dt * 1.4)
 
   // health regen
-  if (G.elapsed - P.lastHurt > 6 && P.health > 0 && P.health < 100) {
-    P.health = Math.min(100, P.health + dt * 10)
+  if (G.elapsed - P.lastHurt > 7 && P.health > 0 && P.health < 100) {
+    P.health = Math.min(100, P.health + dt * 8)
   }
 
   // camera transform
@@ -785,6 +785,9 @@ function tryShoot() {
   G.recoilPitch += w.recoil * (1 - G.adsAmt * 0.55)
   G.trauma = Math.min(1, G.trauma + w.recoil * 1.6)
   sfx.shot(w.sfx)
+  // gunfire gives your position away — nearby zombies come hunting for it
+  sfx.lastShotAt = performance.now()
+  sfx.lastShotPos = G.player.pos.clone()
   if (w.id === 'shotgun') {
     G.pumpT = -w.pumpDelay // counts up to 0, then pump anim runs
     const pump = model.group.userData.pump
@@ -891,7 +894,7 @@ function onZombieKilled(zombie, part) {
 
 // ------------------------------------------------------------ waves
 function waveComposition(n) {
-  const total = 10 + n * 7
+  const total = 12 + n * 8
   const brutes = n >= 3 ? Math.min(1 + Math.floor((n - 3) / 2), 6) : 0
   const q = []
   for (let i = 0; i < total - brutes; i++) {
@@ -916,14 +919,14 @@ function startWave(n) {
   G.waveTotal = G.spawnQueue.length
   G.killsThisWave = 0
   G.surgeTriggered = false
-  G.spawnInterval = clamp(1.1 - n * 0.07, 0.25, 1.1)
+  G.spawnInterval = clamp(0.95 - n * 0.06, 0.2, 0.95)
   G.spawnTimer = 0.2
   const qualityScale = settings.quality === 'low' ? 0.6 : settings.quality === 'medium' ? 0.8 : 1
-  G.aliveCap = Math.round(Math.min(18 + n * 4, 40) * qualityScale)
+  G.aliveCap = Math.round(Math.min(20 + n * 4, 44) * qualityScale)
   $('waveLabel').textContent = `WAVE ${n}`
   $('intermission').classList.add('hidden')
   showBanner(`WAVE ${n}`, n >= 3 && n % 2 === 1 ? 'BRUTES INBOUND' : 'HOSTILES INBOUND')
-  sfx.waveHorn()
+  // no horn: the wave just starts
   updateWeaponHUD(true)
 }
 
@@ -940,24 +943,24 @@ function spawnZombie(type, posOverride = null) {
   const z = new Zombie(type, true)
   const hpScale = 1 + Math.max(0, G.wave - 1) * 0.10
   z.maxHp = z.hp = Math.round(z.maxHp * hpScale)
-  z.speed *= Math.min(1 + Math.max(0, G.wave - 1) * 0.045, 1.7)
+  z.speed *= Math.min(1 + Math.max(0, G.wave - 1) * 0.05, 1.8)
   z.dmg = Math.round(z.dmg * Math.min(1 + Math.max(0, G.wave - 1) * 0.04, 1.6))
   const pos = posOverride || pickSpawnPoint()
   z.group.position.set(pos.x, z.baseY - 1.9, pos.z)
   z.group.rotation.y = Math.atan2(G.player.pos.x - pos.x, G.player.pos.z - pos.z)
   G.scene.add(z.group)
-  // dust ring on rise
-  burst(new THREE.Vector3(pos.x, 0.3, pos.z), 0x8a7a5c, 12, 1.8, 0.8, -0.8, 1)
+  // no spawn telegraphs: no dust, no sound — they just appear out of sight
   G.zombies.push(z)
   return z
 }
 
 // Mid-map spawn point for surge waves: 15–24 m from the player, inside the
-// perimeter, not inside any collider.
+// perimeter, clear of colliders — and preferably out of the player's sight.
 function pickMidSpawnPoint() {
   const pp = G.player.pos
   const bd = G.mapData.bounds
-  for (let i = 0; i < 14; i++) {
+  const candidates = []
+  for (let i = 0; i < 18; i++) {
     const a = Math.random() * Math.PI * 2
     const dist = 15 + Math.random() * 9
     const x = clamp(pp.x + Math.cos(a) * dist, bd.minX + 2, bd.maxX - 2)
@@ -966,13 +969,16 @@ function pickMidSpawnPoint() {
     for (const c of G.mapData.colliders) {
       if (x > c.minX - 0.9 && x < c.maxX + 0.9 && z > c.minZ - 0.9 && z < c.maxZ + 0.9) { blocked = true; break }
     }
-    if (!blocked) return new THREE.Vector3(x, 0, z)
+    if (!blocked) candidates.push(new THREE.Vector3(x, 0, z))
   }
-  return pickSpawnPoint()
+  if (!candidates.length) return pickSpawnPoint()
+  const hidden = candidates.filter((p) => !hasLOS(p.x, p.z, pp.x, pp.z, G.mapData.colliders))
+  const pool = hidden.length ? hidden : candidates
+  return pool[(Math.random() * pool.length) | 0]
 }
 
 function triggerSurge() {
-  const count = clamp(Math.round((G.waveTotal || 10) * 0.3), 3, 10)
+  const count = clamp(Math.round((G.waveTotal || 10) * 0.35), 3, 12)
   for (let i = 0; i < count; i++) {
     const r = Math.random()
     let type = 'walker'
@@ -981,9 +987,7 @@ function triggerSurge() {
     else if (G.wave >= 2 && r < 0.5) type = 'runner'
     spawnZombie(type, pickMidSpawnPoint())
   }
-  showBanner('MID-WAVE SURGE', `${count} HOSTILES INSIDE THE PERIMETER`)
-  sfx.waveHorn()
-  toast('THEY\'RE BEHIND YOU — CHECK YOUR SIX')
+  // silent: no banner, no horn, no warning — they are simply inside now
 }
 
 function aliveZombieCount() {
@@ -1130,6 +1134,104 @@ function toggleMute() {
   saveSettings()
 }
 
+// ------------------------------------------------------------ YouTube music player
+let ytPlayer = null
+let ytApiReady = false
+let ytQueuedId = null
+let ytPlaying = false
+
+function parseYouTubeId(str) {
+  if (!str) return null
+  const s = String(str).trim()
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/,
+    /\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/,
+  ]
+  for (const p of patterns) {
+    const m = s.match(p)
+    if (m) return m[1]
+  }
+  return null
+}
+function setYtStatus(t) { const el = $('ytStatus'); if (el) el.textContent = t }
+function loadYtVideo(id, autoplay = true) {
+  if (!id) return
+  $('ytUrl').value = `https://www.youtube.com/watch?v=${id}`
+  if (!ytApiReady || !ytPlayer) {
+    ytQueuedId = id
+    setYtStatus('Loading YouTube player… press play again in a moment.')
+    createYtPlayer()
+    return
+  }
+  ytPlayer.loadVideoById({ videoId: id })
+  if (autoplay) ytPlayer.playVideo()
+  setYtStatus(autoplay ? 'Loading track…' : 'Track loaded — press ▶ PLAY.')
+}
+function createYtPlayer() {
+  if (ytPlayer || !window.YT || !window.YT.Player) return
+  ytPlayer = new window.YT.Player('ytPlayer', {
+    width: '2', height: '2',
+    playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, playsinline: 1 },
+    events: {
+      onReady: () => {
+        ytApiReady = true
+        try { ytPlayer.setVolume(Number($('ytVol').value || 60)) } catch { /* ignore */ }
+        if (ytQueuedId) {
+          const id = ytQueuedId; ytQueuedId = null
+          loadYtVideo(id)
+        } else {
+          setYtStatus('YouTube player ready — paste a link and press ▶ PLAY.')
+        }
+      },
+      onStateChange: (e) => {
+        const PLAYING = window.YT.PlayerState ? window.YT.PlayerState.PLAYING : 1
+        ytPlaying = e.data === PLAYING
+        $('ytToggle').textContent = ytPlaying ? '❚❚ PAUSE' : '▶ PLAY'
+        if (ytPlaying) setYtStatus('Now playing from YouTube — the horde approves.')
+      },
+      onError: () => setYtStatus('That video could not be embedded — try another link.'),
+    },
+  })
+}
+window.onYouTubeIframeAPIReady = createYtPlayer
+if (window.YT && window.YT.Player) createYtPlayer()
+
+function wireMusic() {
+  $('ytToggle').addEventListener('click', () => {
+    sfx.init()
+    if (ytPlaying && ytPlayer) { ytPlayer.pauseVideo(); return }
+    const id = parseYouTubeId($('ytUrl').value)
+    if (id) { loadYtVideo(id); return }
+    if (ytPlayer && ytPlayer.getVideoData && ytPlayer.getVideoData().video_id) {
+      ytPlayer.playVideo()
+      return
+    }
+    loadYtVideo('jfKfPfyJRdk') // default: lofi hip hop radio
+  })
+  $('ytStop').addEventListener('click', () => {
+    if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo()
+    ytPlaying = false
+    $('ytToggle').textContent = '▶ PLAY'
+    setYtStatus('Stopped.')
+  })
+  $('ytVol').addEventListener('input', (e) => {
+    $('ytVolVal').textContent = e.target.value + '%'
+    if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(Number(e.target.value))
+  })
+  $('ytUrl').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const id = parseYouTubeId(e.target.value)
+      if (id) loadYtVideo(id)
+    }
+  })
+  document.querySelectorAll('[data-yt-id]').forEach((btn) => {
+    btn.addEventListener('click', () => { sfx.init(); loadYtVideo(btn.dataset.ytId) })
+  })
+  createYtPlayer()
+}
+
 let lastHealthShown = -1
 function updateHealthHUD() {
   const P = G.player
@@ -1160,6 +1262,32 @@ function updateWeaponHUD(force) {
   void force
 }
 
+// ------------------------------------------------------------ navigation grid
+// Rasterises building/prop colliders into a coarse grid for zombie A*
+// pathfinding (see findPath in zombie.js). Attached to the colliders array
+// so Zombie.update can reach it via colliders.navGrid.
+function buildNavGrid(mapData) {
+  const bd = mapData.bounds
+  const cell = 1.6
+  const cols = Math.ceil((bd.maxX - bd.minX) / cell)
+  const rows = Math.ceil((bd.maxZ - bd.minZ) / cell)
+  const blocked = new Uint8Array(cols * rows)
+  for (const c of mapData.colliders) {
+    if (c.top !== undefined && c.top <= 0.65) continue
+    const x0 = Math.max(0, Math.floor((c.minX - 0.38 - bd.minX) / cell))
+    const x1 = Math.min(cols - 1, Math.floor((c.maxX + 0.38 - bd.minX) / cell))
+    const z0 = Math.max(0, Math.floor((c.minZ - 0.38 - bd.minZ) / cell))
+    const z1 = Math.min(rows - 1, Math.floor((c.maxZ + 0.38 - bd.minZ) / cell))
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) blocked[z * cols + x] = 1
+    }
+  }
+  const grid = { cell, minX: bd.minX, minZ: bd.minZ, cols, rows, blocked }
+  mapData.navGrid = grid
+  mapData.colliders.navGrid = grid
+  return grid
+}
+
 // ------------------------------------------------------------ minimap
 const mmCtx = $('minimap').getContext('2d')
 let mmTimer = 0
@@ -1185,15 +1313,7 @@ function drawMinimap() {
     mmCtx.fillStyle = p.type === 'ammo' ? '#9fe870' : '#ff8a7a'
     mmCtx.fillRect(sx(p.mesh.position.x) - 2, sz(p.mesh.position.z) - 2, 4, 4)
   }
-  // zombies
-  for (const z of G.zombies) {
-    if (z.state === 'dying' || z.state === 'dead') continue
-    mmCtx.fillStyle = z.type === 'brute' ? '#ff7a2e' : '#e03a2a'
-    const r = z.type === 'brute' ? 4 : 2.5
-    mmCtx.beginPath()
-    mmCtx.arc(sx(z.group.position.x), sz(z.group.position.z), r, 0, Math.PI * 2)
-    mmCtx.fill()
-  }
+  // zombie positions are intentionally never shown on the minimap
   // player arrow
   const px = sx(G.player.pos.x), pz = sz(G.player.pos.z)
   const dirx = -Math.sin(G.player.yaw), dirz = -Math.cos(G.player.yaw)
@@ -1236,6 +1356,7 @@ function enterMenuScene() {
   G.scene = new THREE.Scene()
   G.menuScene = G.scene
   G.mapData = buildMap(G.scene, 'city')
+  buildNavGrid(G.mapData)
   G.menuMapData = G.mapData
   renderer.toneMappingExposure = G.mapData.exposure || 1.05
   particlePoints = makeParticles(G.scene)
@@ -1273,6 +1394,7 @@ function startRun(mapId) {
   makeTracers(G.scene)
   G.scene.add(interiorLight)
   interiorLight.intensity = 0
+  buildNavGrid(G.mapData)
 
   if (camera.parent !== G.scene) G.scene.add(camera)
   rig.rig.visible = true
@@ -1969,6 +2091,7 @@ async function boot() {
   wireSettings()
   buildFaceGrid()
   wireCropStudio()
+  wireMusic()
   refreshBestLabels()
   refreshArsenalUI()
   $('mapTips').innerHTML = MAP_TIPS.city
@@ -2022,7 +2145,7 @@ window.__deadfall = {
   setAds: (v) => { adsHeld = !!v }, setFiring: (v) => { firing = !!v },
   assignFaceFiles, openStudioForFiles, restoreShippedFace, customFaceCanvases,
   getStudio: () => studio, awardXP, isUnlocked, startWave, progress, getSlotOutfit,
-  interiorLight, triggerSurge,
+  interiorLight, triggerSurge, parseYouTubeId, getYtPlayer: () => ytPlayer, loadYtVideo, sfx,
 }
 
 applyQuality()

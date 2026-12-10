@@ -8,6 +8,7 @@
   <title>Deadfall Protocol — 3D Zombie FPS</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111418'/%3E%3Ccircle cx='11' cy='13' r='3' fill='%23c8d24a'/%3E%3Ccircle cx='21' cy='13' r='3' fill='%23c8d24a'/%3E%3Crect x='10' y='21' width='12' height='3' fill='%23a33'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/src/style.css" />
+  <script src="https://www.youtube.com/iframe_api" async></script>
 </head>
 <body>
   <div id="app">
@@ -211,6 +212,21 @@
             <div id="xpText">LV 1 · 0 XP</div>
             <div class="panel-note" style="margin:6px 0 0">Earn XP from kills and wave clears. New guns unlock mid-run the moment you level up.</div>
           </div>
+          <div id="musicBox">
+            <h3 class="arsenal-title">MUSIC PLAYER — YOUTUBE</h3>
+            <div class="music-row">
+              <input type="text" id="ytUrl" placeholder="Paste a YouTube link or video ID…" />
+              <button id="ytToggle" class="face-up-btn">▶ PLAY</button>
+            </div>
+            <div class="music-row">
+              <button id="ytStop" class="face-up-btn">■ STOP</button>
+              <input type="range" id="ytVol" min="0" max="100" step="1" value="60" />
+              <span id="ytVolVal">60%</span>
+              <button class="face-up-btn music-preset" data-yt-id="jfKfPfyJRdk">lofi hip hop radio</button>
+              <button class="face-up-btn music-preset" data-yt-id="dQw4w9WgXcQ">80s pop · Rick Astley</button>
+            </div>
+            <div id="ytStatus" class="panel-note" style="margin:6px 0 0">Not playing. Paste any YouTube link above — it keeps playing while you fight.</div>
+          </div>
           <ul class="tips">
             <li>Headshots deal <b>3× damage</b>. Brutes soak rounds — flank them.</li>
             <li>Zombies drop <b>ammo (green)</b> and <b>medkits (red)</b>. Pickups expire — move fast.</li>
@@ -309,6 +325,8 @@
       </div>
     </div>
   </div>
+  <!-- offscreen YouTube player host (audio only, 2×2 px) -->
+  <div id="ytPlayerWrap"><div id="ytPlayer"></div></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

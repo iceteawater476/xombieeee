@@ -112,6 +112,11 @@ weapons show in the HUD slots and are refused with a "LOCKED" message until earn
 Aim-down-sights shows a working gunsight (red-dot optic on the rifle, bead on the
 shotgun, post on the pistol) centred on your point of aim.
 
+**Music player:** the menu has a built-in YouTube music player — paste any YouTube
+link or video ID, press play, and it keeps playing while you fight (some videos
+disable embedding and will report an error). Presets for lofi radio and 80s pop
+are included.
+
 ## Project structure
 
 ```

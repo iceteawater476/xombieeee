@@ -2297,6 +2297,276 @@ function buildCampus(scene) {
   return res
 }
 
+// Congestion pass: scatter themed clutter ( wrecks, crates, barriers, rubble,
+// hedges, fallen logs, tomb clusters ) across open ground so maps feel dense
+// and fights happen around cover. Runs pre-scale; placement respects existing
+// colliders, interior zones, spawn points, the player spawn and main paths.
+function addCongestion(res, mapId) {
+  const rnd = mulberry(mapId.length * 7919 + 31337)
+  const group = res.group
+  const bd = res.bounds
+  const concMat = new THREE.MeshStandardMaterial({ map: TX.concreteTexture(1, 1, '#8d8d88', 901), roughness: 0.95 })
+  const woodMat = new THREE.MeshStandardMaterial({ map: TX.woodTexture(1, 1, 902), roughness: 0.9 })
+  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x555e44, roughness: 0.85, metalness: 0.3 })
+  const stoneMat = new THREE.MeshStandardMaterial({ map: TX.stoneTexture(1, 1, 903), roughness: 1 })
+  const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x5a564e, roughness: 1, flatShading: true })
+  const sandMat = new THREE.MeshStandardMaterial({ color: 0xa08a62, roughness: 1 })
+  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x33482c, roughness: 1, flatShading: true })
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x3a3128, roughness: 1 })
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2c2f22, roughness: 0.55, metalness: 0.6 })
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 })
+  const barrelMats = [0x74583a, 0x5d6a72, 0x6e3a2a, 0x4b5a48].map((c) =>
+    new THREE.MeshStandardMaterial({ color: c, roughness: 0.65, metalness: 0.5 }))
+  const paintMats = [0x6e2a24, 0x39506b, 0x8a8578, 0x4c5a44, 0x74522c].map((c) =>
+    new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: 0.6 }))
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x11161c, roughness: 0.15, metalness: 0.6 })
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x3a2e20, roughness: 1 })
+
+  const clearOf = (x, z, pad) => {
+    if (Math.hypot(x - res.playerSpawn.x, z - res.playerSpawn.z) < 11) return false
+    for (const p of res.spawnPoints) if (Math.hypot(x - p.x, z - p.z) < 6) return false
+    for (const zn of res.interiors || []) {
+      const dx = x - zn.cx, dz = z - zn.cz
+      const c = Math.cos(zn.ry || 0), s = Math.sin(zn.ry || 0)
+      const lx = dx * c - dz * s, lz = dx * s + dz * c
+      if (Math.abs(lx) < zn.w / 2 + pad && Math.abs(lz) < zn.d / 2 + pad) return false
+    }
+    if (mapId === 'city' && (Math.abs(x) < 3.4 || Math.abs(z) < 3.4 || (Math.abs(x) < 8 && Math.abs(z) < 8))) return false
+    if (mapId === 'military' && (Math.abs(x) < 3 || Math.abs(z) < 3)) return false
+    if (mapId === 'campus' && (Math.abs(x) < 3.4 || Math.abs(z) < 3.4 || Math.hypot(x, z) < 13)) return false
+    if (mapId === 'graveyard' && (Math.abs(x) < 2.8 || Math.abs(z - 6) < 2.4)) return false
+    for (const c of res.colliders) {
+      if (x > c.minX - pad && x < c.maxX + pad && z > c.minZ - pad && z < c.maxZ + pad) return false
+    }
+    return true
+  }
+  const pushCol = (x, z, w, d, top, ry) => {
+    const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry))
+    const ew = w * c + d * s, ed = w * s + d * c
+    res.colliders.push({ minX: x - ew / 2, maxX: x + ew / 2, minZ: z - ed / 2, maxZ: z + ed / 2, top })
+  }
+  const propGroup = (x, z, ry) => {
+    const g = new THREE.Group()
+    g.position.set(x, 0, z); g.rotation.y = ry
+    group.add(g)
+    return g
+  }
+  const B = (parent, w, h, d, mat, x, y, z, ry = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z); m.rotation.y = ry
+    m.castShadow = true; m.receiveShadow = true
+    parent.add(m)
+    return m
+  }
+  const C = (parent, rt, rb, h, mat, x, y, z, seg = 12) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat)
+    m.position.set(x, y, z)
+    m.castShadow = true; m.receiveShadow = true
+    parent.add(m)
+    return m
+  }
+
+  const builders = {
+    crates(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const n = 2 + (rnd() * 2 | 0)
+      for (let i = 0; i < n; i++) B(g, 1.15, 1.15, 1.15, i % 2 ? woodMat : oliveMat, (rnd() - 0.5) * 0.14, 0.58 + i * 1.15, (rnd() - 0.5) * 0.14, rnd() * 0.3)
+      if (rnd() > 0.5) B(g, 1.0, 1.0, 1.0, woodMat, 1.25, 0.5, 0.3, 0.4)
+      return { w: 1.7 + (n > 2 ? 0.8 : 0), d: 1.6, top: n * 1.15 }
+    },
+    barrels(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const n = 3 + (rnd() * 3 | 0)
+      for (let i = 0; i < n; i++) C(g, 0.32, 0.32, 0.92, barrelMats[(rnd() * barrelMats.length) | 0], (rnd() - 0.5) * 1.5, 0.46, (rnd() - 0.5) * 1.5)
+      return { w: 2.0, d: 2.0, top: 0.95 }
+    },
+    barrier(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      B(g, 3.3, 0.55, 0.62, concMat, 0, 0.28, 0)
+      B(g, 3.3, 0.42, 0.3, concMat, 0, 0.78, 0)
+      return { w: 3.4, d: 0.8, top: 1.0 }
+    },
+    rubble(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const r = 1.5 + rnd() * 0.9
+      const cone = C(g, 0.25, r, 1.0, rubbleMat, 0, 0.5, 0, 9)
+      cone.rotation.y = rnd() * 3
+      B(g, 0.8, 0.45, 0.6, rubbleMat, r * 0.7, 0.22, 0.4, rnd() * 3)
+      B(g, 0.6, 0.35, 0.5, concMat, -r * 0.6, 0.18, -0.5, rnd() * 3)
+      return { w: r * 2.2, d: r * 2.2, top: 1.0 }
+    },
+    wreck(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const paint = paintMats[(rnd() * paintMats.length) | 0]
+      B(g, 4.3, 0.62, 1.8, paint, 0, 0.58, 0)
+      B(g, 2.1, 0.55, 1.65, glassMat, -0.25, 1.12, 0)
+      B(g, 1.0, 0.14, 1.7, paint, 1.7, 0.92, 0).rotation.z = -0.16
+      const tireGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12)
+      for (const [wx, wz] of [[1.45, 0.92], [1.45, -0.92], [-1.45, 0.92], [-1.45, -0.92]]) {
+        const w = new THREE.Mesh(tireGeo, tireMat)
+        w.rotation.x = Math.PI / 2
+        w.position.set(wx, 0.34, wz); w.castShadow = true
+        g.add(w)
+      }
+      if (rnd() > 0.5) B(g, 0.95, 0.52, 0.05, paint, 0.55, 0.72, 1.18, -0.7)
+      return { w: 4.5, d: 2.0, top: 1.5 }
+    },
+    dumpster(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const mat = new THREE.MeshStandardMaterial({ color: 0x3e4f42, roughness: 0.75, metalness: 0.45 })
+      B(g, 2.3, 1.25, 1.2, mat, 0, 0.68, 0)
+      const lid = B(g, 2.3, 0.08, 1.15, mat, 0, 1.42, -0.08)
+      lid.rotation.x = -0.28
+      return { w: 2.4, d: 1.35, top: 1.4 }
+    },
+    sandbags(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const len = 3.6 + rnd() * 2
+      B(g, len, 0.55, 0.85, sandMat, 0, 0.28, 0)
+      const bagGeo = new THREE.SphereGeometry(0.5, 9, 7)
+      const n = Math.floor(len / 0.6)
+      for (let i = 0; i < n; i++) {
+        const bag = new THREE.Mesh(bagGeo, sandMat)
+        bag.scale.set(0.62, 0.2, 0.36)
+        bag.position.set(-len / 2 + 0.3 + i * 0.6, 0.62, (rnd() - 0.5) * 0.12)
+        bag.rotation.y = rnd() * 0.4
+        bag.castShadow = true; bag.receiveShadow = true
+        g.add(bag)
+      }
+      return { w: len + 0.2, d: 1.0, top: 0.85 }
+    },
+    ammo(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      B(g, 1.5, 0.55, 0.9, oliveMat, 0, 0.28, 0)
+      B(g, 1.3, 0.5, 0.8, oliveMat, 0.15, 0.8, 0.05, 0.25)
+      B(g, 0.9, 0.5, 0.7, woodMat, 1.15, 0.25, 0.2, -0.3)
+      return { w: 2.4, d: 1.3, top: 1.1 }
+    },
+    hedge(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const len = 2.6 + rnd() * 2.4
+      const seg = new THREE.Mesh(new THREE.SphereGeometry(1, 11, 8), hedgeMat)
+      seg.scale.set(len / 2, 0.55, 0.5)
+      seg.position.y = 0.52
+      seg.castShadow = true; seg.receiveShadow = true
+      g.add(seg)
+      const seg2 = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), hedgeMat)
+      seg2.scale.set(len / 3, 0.4, 0.4)
+      seg2.position.set(0.4, 0.92, 0.1)
+      seg2.castShadow = true
+      g.add(seg2)
+      return { w: len, d: 1.1, top: 1.05 }
+    },
+    planter(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const len = 2.2 + rnd() * 1.6
+      B(g, len, 0.35, 1.0, soilMat, 0, 0.18, 0)
+      const top = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), hedgeMat)
+      top.scale.set(len / 2, 0.32, 0.42)
+      top.position.y = 0.45
+      top.castShadow = true
+      g.add(top)
+      return { w: len, d: 1.1, top: 0.75 }
+    },
+    table(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      C(g, 0.65, 0.65, 0.06, concMat, 0, 0.74, 0, 14)
+      C(g, 0.045, 0.045, 0.72, ironMat, 0, 0.37, 0, 8)
+      const umb = new THREE.Mesh(new THREE.ConeGeometry(1.3, 0.55, 12),
+        new THREE.MeshStandardMaterial({ color: 0x6e2a34, roughness: 0.9 }))
+      umb.position.y = 2.05; umb.castShadow = true
+      g.add(umb)
+      C(g, 0.035, 0.035, 1.1, ironMat, 0, 1.5, 0, 8)
+      B(g, 0.44, 0.48, 0.42, woodMat, 1.0, 0.24, 0.3, 0.5)
+      B(g, 0.44, 0.48, 0.42, woodMat, -0.9, 0.24, -0.4, -0.4)
+      return { w: 2.4, d: 2.4, top: 0.8 }
+    },
+    log(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const trunk = C(g, 0.16, 0.24, 3.6, barkMat, 0, 0.22, 0, 9)
+      trunk.rotation.z = Math.PI / 2
+      const stub = C(g, 0.05, 0.09, 1.1, barkMat, 0.7, 0.55, 0.15, 7)
+      stub.rotation.z = 0.8; stub.rotation.x = 0.4
+      return { w: 3.7, d: 0.6, top: 0.5 }
+    },
+    bikes(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const frameMats = [0x2a5a8a, 0xa83226]
+      for (let bi = 0; bi < 2; bi++) {
+        const bike = new THREE.Group()
+        const fm = new THREE.MeshStandardMaterial({ color: frameMats[bi], roughness: 0.4, metalness: 0.6 })
+        for (const s of [-0.5, 0.5]) {
+          const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.03, 8, 18), tireMat)
+          wheel.position.set(s, 0.33, 0)
+          bike.add(wheel)
+        }
+        B(bike, 0.85, 0.05, 0.05, fm, 0, 0.78, 0)
+        const down = B(bike, 0.9, 0.05, 0.05, fm, 0.05, 0.5, 0); down.rotation.z = 0.55
+        B(bike, 0.3, 0.05, 0.22, tireMat, -0.42, 0.86, 0)
+        bike.position.set((rnd() - 0.5) * 0.4, 0, -0.55 + bi * 1.1)
+        bike.rotation.y = (rnd() - 0.5) * 0.25
+        g.add(bike)
+      }
+      B(g, 2.4, 0.06, 0.06, ironMat, 0, 0.82, 0)
+      B(g, 0.08, 0.82, 0.08, ironMat, -1.1, 0.41, 0)
+      B(g, 0.08, 0.82, 0.08, ironMat, 1.1, 0.41, 0)
+      return { w: 2.5, d: 1.6, top: 1.0 }
+    },
+    tomb(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      for (let i = 0; i < 3; i++) {
+        const slab = B(g, 0.65, 1.0 + rnd() * 0.3, 0.13, stoneMat, -1.1 + i * 1.05, 0.5, (rnd() - 0.5) * 0.7, rnd() * 0.8)
+        slab.rotation.x = (rnd() - 0.5) * 0.3
+        slab.rotation.z = (rnd() - 0.5) * 0.3
+      }
+      return { w: 3.2, d: 1.2, top: 1.2 }
+    },
+    bush(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      const mat = new THREE.MeshStandardMaterial({ color: 0x222b1e, roughness: 1, flatShading: true })
+      const b1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55 + rnd() * 0.3, 0), mat)
+      b1.scale.y = 0.62; b1.position.y = 0.32; b1.castShadow = true
+      g.add(b1)
+      for (let i = 0; i < 3; i++) {
+        const twig = C(g, 0.015, 0.04, 0.9, barkMat, (rnd() - 0.5) * 0.6, 0.6, (rnd() - 0.5) * 0.6, 5)
+        twig.rotation.set((rnd() - 0.5) * 1.2, 0, (rnd() - 0.5) * 1.2)
+      }
+      return null
+    },
+    fence(x, z, ry) {
+      const g = propGroup(x, z, ry)
+      for (let i = 0; i < 4; i++) B(g, 0.09, 1.15, 0.09, ironMat, -1.5 + i, 0.57, 0)
+      B(g, 3.4, 0.07, 0.07, ironMat, 0, 0.95, 0)
+      const rail2 = B(g, 3.4, 0.07, 0.07, ironMat, 0.15, 0.45, 0.06)
+      rail2.rotation.z = 0.14
+      return { w: 3.5, d: 0.45, top: 1.15 }
+    },
+  }
+
+  const tables = {
+    city: [['wreck', 3], ['dumpster', 2], ['crates', 3], ['barrels', 3], ['barrier', 3], ['rubble', 2]],
+    military: [['crates', 3], ['barrels', 3], ['sandbags', 3], ['barrier', 2], ['ammo', 2], ['rubble', 1]],
+    campus: [['hedge', 3], ['planter', 2], ['table', 2], ['log', 2], ['bikes', 1], ['crates', 1]],
+    graveyard: [['tomb', 3], ['log', 2], ['rubble', 2], ['bush', 3], ['fence', 2], ['crates', 1]],
+  }
+  const targets = { city: 44, military: 36, campus: 48, graveyard: 52 }
+  const table = tables[mapId] || tables.city
+  const totalW = table.reduce((a, [, w]) => a + w, 0)
+  let placed = 0
+  for (let attempt = 0; attempt < 700 && placed < (targets[mapId] || 40); attempt++) {
+    const x = bd.minX + 3 + rnd() * (bd.maxX - bd.minX - 6)
+    const z = bd.minZ + 3 + rnd() * (bd.maxZ - bd.minZ - 6)
+    if (!clearOf(x, z, 2.3)) continue
+    let roll = rnd() * totalW
+    let type = table[0][0]
+    for (const [name, w] of table) { roll -= w; if (roll <= 0) { type = name; break } }
+    const ry = rnd() > 0.55 ? 0 : Math.PI / 2
+    const dims = builders[type](x, z, ry)
+    if (dims) pushCol(x, z, dims.w, dims.d, dims.top, ry)
+    placed++
+  }
+}
+
 export const MAP_SCALE = 1.55
 
 function scaleMapWorld(res, S) {
@@ -2319,6 +2589,7 @@ export function buildMap(scene, id) {
   else if (id === 'campus') res = buildCampus(scene)
   else if (id === 'graveyard') res = buildGraveyard(scene)
   else res = buildCity(scene)
+  addCongestion(res, id)
   scaleMapWorld(res, MAP_SCALE)
   // widen shadow frustums to cover the enlarged worlds
   scene.traverse((o) => {

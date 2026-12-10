@@ -1,7 +1,6 @@
 // Weapon definitions + realistic first-person viewmodels built from primitives:
 // rails, serrations, ejection ports, stippled grips, side saddles with shells,
-// proper iron/optic sights (which align to the centre of the screen on ADS),
-// and gloved hands with fingers wrapped around the grips.
+// and a see-through red-dot optic / iron sights that align to screen centre on ADS.
 import * as THREE from 'three'
 import { flashTexture, signTexture } from './textures.js'
 
@@ -66,7 +65,11 @@ const MAT = {
   wood: new THREE.MeshStandardMaterial({ color: 0x6e4f30, roughness: 0.72, metalness: 0.0 }),
   barrel: new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.32, metalness: 0.88 }),
   brass: new THREE.MeshStandardMaterial({ color: 0xb08d3e, roughness: 0.35, metalness: 0.9 }),
-  sightGlass: new THREE.MeshStandardMaterial({ color: 0x11303a, roughness: 0.15, metalness: 0.4, emissive: 0x1a4a55, emissiveIntensity: 0.6 }),
+  sightGlass: new THREE.MeshStandardMaterial({
+    color: 0x9fd8e8, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.16,
+    depthWrite: false, side: THREE.DoubleSide,
+  }),
+  darkMetalDS: new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.52, metalness: 0.65, side: THREE.DoubleSide }),
   shellRed: new THREE.MeshStandardMaterial({ color: 0xa83226, roughness: 0.5, metalness: 0.2 }),
   whiteDot: new THREE.MeshBasicMaterial({ color: 0xe8f0e2 }),
 }
@@ -188,22 +191,33 @@ function buildRifle() {
   g.add(box(0.04, 0.01, 0.057, MAT.rail, 0, -0.2, -0.148))
   // charging handle
   g.add(box(0.055, 0.015, 0.03, MAT.gunmetal, 0, 0.038, 0.15))
-  // --- red-dot optic: mount, tube, lenses, and the actual dot on the rear lens
-  g.add(box(0.032, 0.038, 0.055, MAT.darkMetal, 0, 0.072, -0.06))
-  const opticTube = barrelZ(0.021, 0.058, MAT.darkMetal, 0, 0.098, -0.06)
+  // --- red-dot optic: open tube you can genuinely aim through, glass lenses
+  // at both ends (transparent), and the projected dot floating mid-tube
+  g.add(box(0.034, 0.05, 0.06, MAT.darkMetal, 0, 0.07, -0.06))
+  const opticTube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.07, 20, 1, true), MAT.darkMetalDS)
+  opticTube.rotation.x = Math.PI / 2
+  opticTube.position.set(0, 0.098, -0.06)
+  opticTube.castShadow = true
   g.add(opticTube)
-  const rearLens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 18), MAT.sightGlass)
-  rearLens.position.set(0, 0.098, -0.0305)
+  const rearRim = new THREE.Mesh(new THREE.TorusGeometry(0.0245, 0.0035, 8, 22), MAT.darkMetal)
+  rearRim.position.set(0, 0.098, -0.025)
+  g.add(rearRim)
+  const frontRim = new THREE.Mesh(new THREE.TorusGeometry(0.0245, 0.0035, 8, 22), MAT.darkMetal)
+  frontRim.position.set(0, 0.098, -0.095)
+  g.add(frontRim)
+  const rearLens = new THREE.Mesh(new THREE.CircleGeometry(0.023, 22), MAT.sightGlass)
+  rearLens.position.set(0, 0.098, -0.026)
+  rearLens.renderOrder = 3
   g.add(rearLens)
-  const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 18), MAT.sightGlass)
-  frontLens.position.set(0, 0.098, -0.0895)
-  frontLens.rotation.y = Math.PI
+  const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.023, 22), MAT.sightGlass)
+  frontLens.position.set(0, 0.098, -0.094)
+  frontLens.renderOrder = 3
   g.add(frontLens)
   const dot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0038, 12),
+    new THREE.CircleGeometry(0.0048, 14),
     new THREE.MeshBasicMaterial({ color: 0xff2a18 }),
   )
-  dot.position.set(0, 0.098, -0.0298)
+  dot.position.set(0, 0.098, -0.06)
   g.add(dot)
   // backup iron sights (front post aligns near the dot line; rear aperture block)
   g.add(box(0.007, 0.05, 0.007, MAT.darkMetal, 0, 0.075, -0.44))
@@ -357,65 +371,14 @@ function buildPistol() {
 
 const BUILDERS = { rifle: buildRifle, shotgun: buildShotgun, pistol: buildPistol }
 
-const HAND_GEO = {
-  palm: new THREE.SphereGeometry(1, 12, 10),
-  finger: new THREE.CapsuleGeometry(0.012, 0.05, 3, 6),
-  sleeve: new THREE.CylinderGeometry(0.044, 0.054, 0.16, 10),
-}
-
-// Gloved hand with curled fingers, thumb, knuckle pad and a jacket sleeve.
-// Local space: palm at origin, fingers point -Y and curl toward +Z.
-function makeHandGlove(side, gloveMat, sleeveMat) {
-  const hand = new THREE.Group()
-  const palm = new THREE.Mesh(HAND_GEO.palm, gloveMat)
-  palm.scale.set(0.052, 0.068, 0.034)
-  palm.castShadow = true
-  hand.add(palm)
-  const knuckle = new THREE.Mesh(HAND_GEO.palm, gloveMat)
-  knuckle.scale.set(0.05, 0.03, 0.04)
-  knuckle.position.set(0, 0.04, -0.008)
-  hand.add(knuckle)
-  for (let i = 0; i < 4; i++) {
-    const f = new THREE.Mesh(HAND_GEO.finger, gloveMat)
-    f.position.set(-0.036 + i * 0.024, -0.095, 0.012)
-    f.rotation.x = 1.05
-    f.rotation.z = (i - 1.5) * -0.12
-    f.castShadow = true
-    hand.add(f)
-  }
-  const thumb = new THREE.Mesh(HAND_GEO.finger, gloveMat)
-  thumb.position.set(-side * 0.05, -0.05, 0.015)
-  thumb.rotation.z = side * 0.9
-  thumb.rotation.x = 0.4
-  hand.add(thumb)
-  const sleeve = new THREE.Mesh(HAND_GEO.sleeve, sleeveMat)
-  sleeve.position.set(0, 0.13, -0.015)
-  sleeve.castShadow = true
-  hand.add(sleeve)
-  return hand
-}
-
 // Builds all three viewmodels (hidden except active). Caller attaches group to camera.
+// No hand/sleeve models: the weapons float clean in frame.
 export function buildWeaponRig() {
   const rig = new THREE.Group()
   const models = {}
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x35302a, roughness: 0.92 })
-  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x4c5548, roughness: 0.98 })
   for (const id of WEAPON_ORDER) {
     const m = BUILDERS[id]()
     m.group.visible = false
-    // right (firing) hand on the grip
-    const handR = makeHandGlove(1, gloveMat, sleeveMat)
-    if (id === 'pistol') { handR.position.set(0, -0.095, 0.035); handR.rotation.x = 0.5 }
-    else { handR.position.set(0, -0.09, 0.08); handR.rotation.x = 0.9 }
-    m.group.add(handR)
-    // support hand: forend grip on rifle/shotgun, two-handed grip on the pistol
-    const handL = makeHandGlove(-1, gloveMat, sleeveMat)
-    if (id === 'rifle') { handL.position.set(0, -0.075, -0.33); handL.rotation.x = 1.1 }
-    else if (id === 'shotgun') { handL.position.set(0, -0.075, -0.27); handL.rotation.x = 1.1 }
-    else { handL.position.set(0, -0.125, -0.03); handL.rotation.x = 0.55 }
-    m.group.add(handL)
-    m.leftHand = handL
     rig.add(m.group)
     models[id] = m
   }

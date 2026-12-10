@@ -67,8 +67,8 @@ button { font-family: inherit; cursor: pointer; }
 /* working gunsight overlay (red dot / bead), driven by adsAmt */
 #adsDot { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
 #adsDot .ads-ring {
-  position: absolute; width: 30px; height: 30px; left: -15px; top: -15px; border-radius: 50%;
-  border: 1.5px solid rgba(255,64,40,.85); box-shadow: 0 0 6px rgba(255,40,20,.55), inset 0 0 6px rgba(255,40,20,.35);
+  position: absolute; width: 7vmin; height: 7vmin; left: -3.5vmin; top: -3.5vmin; border-radius: 50%;
+  border: 1.5px solid rgba(255,64,40,.8); box-shadow: 0 0 6px rgba(255,40,20,.5), inset 0 0 6px rgba(255,40,20,.3);
 }
 #adsDot .ads-center {
   position: absolute; width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%;

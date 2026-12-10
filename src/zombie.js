@@ -245,7 +245,7 @@ function findPath(nav, sx, sz, gx, gz) {
     if (closed[cur]) continue
     closed[cur] = 1
     if (cur === goal) { found = true; break }
-    if (++expansions > 6000) break
+    if (++expansions > 12000) break
     const cx = cur % cols, cz = (cur / cols) | 0
     for (const [dx, dz, cost] of DIRS) {
       const nx = cx + dx, nz = cz + dz
@@ -256,7 +256,7 @@ function findPath(nav, sx, sz, gx, gz) {
       const tg = gScore[cur] + cost
       if (tg < gScore[ni]) {
         gScore[ni] = tg; came[ni] = cur
-        hpush(tg + heur(ni) * 1.001, ni)
+        hpush(tg + heur(ni) * 1.12, ni)
       }
     }
   }
@@ -271,6 +271,37 @@ function findPath(nav, sx, sz, gx, gz) {
   ))
   pts.push(new THREE.Vector3(gx, 0, gz))
   return pts
+}
+
+// Find a hidden relocation spot near the player: clear of colliders and
+// (first pass) out of the player's line of sight, so the zombie simply
+// arrives from cover instead of popping in visibly.
+function findHiddenSpawnNear(playerPos, colliders) {
+  const nav = colliders.navGrid
+  const candidates = []
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2
+    const dist = 10 + Math.random() * 9
+    let x = playerPos.x + Math.cos(a) * dist
+    let z = playerPos.z + Math.sin(a) * dist
+    if (nav) {
+      x = Math.max(nav.minX + 2, Math.min(nav.minX + nav.cols * nav.cell - 2, x))
+      z = Math.max(nav.minZ + 2, Math.min(nav.minZ + nav.rows * nav.cell - 2, z))
+    }
+    if (pointBlocked(x, z, colliders, 0.8)) continue
+    const spot = new THREE.Vector3(x, 0, z)
+    candidates.push(spot)
+    if (!hasLOS(x, z, playerPos.x, playerPos.z, colliders)) return spot
+  }
+  if (candidates.length) {
+    candidates.sort((p, q) => {
+      const dp = Math.hypot(p.x - playerPos.x, p.z - playerPos.z)
+      const dq = Math.hypot(q.x - playerPos.x, q.z - playerPos.z)
+      return dq - dp
+    })
+    return candidates[0]
+  }
+  return null
 }
 
 let nextId = 1
@@ -305,6 +336,12 @@ export class Zombie {
     this.searchIdx = 0
     this.searchDwell = 0
     this.lastShotHeard = 0
+    // anti-stuck tracking
+    this.progressT = 0
+    this.lastCheckPos = null
+    this.stuckT = 0
+    this.repathForced = false
+    this.relocateCd = 0
     this.phase = Math.random() * Math.PI * 2
     this.groanTimer = Math.random() * 6
     this.flinch = 0
@@ -583,6 +620,11 @@ export class Zombie {
         this.path = nav ? findPath(nav, g.position.x, g.position.z, objective.x, objective.z) : null
         this.pathIdx = 0
         this.pathGoal = objective.clone()
+        if (!this.path && !this.perceived && this.relocateCd <= 0) {
+          // no route exists on the nav grid — reappear somewhere hidden
+          // nearby and hunt from there instead of grinding against a wall
+          this.tryRelocate(playerPos, colliders)
+        }
       }
       let targetPoint = objective
       if (!this.perceived && this.path && this.path.length) {
@@ -641,6 +683,27 @@ export class Zombie {
         if (this.blockedTimer === 0 && Math.random() < dt * 0.3) this.strafeDir *= -1
       }
       g.position.y = this.baseY + Math.abs(Math.sin(this.phase)) * 0.05
+
+      // anti-stuck progress tracking: barely moved while hunting?
+      // 1) force a fresh path  2) if still stuck, relocate near the player
+      this.progressT += dt
+      this.relocateCd -= dt
+      if (this.progressT >= 1.2) {
+        const movedDist = this.lastCheckPos
+          ? Math.hypot(g.position.x - this.lastCheckPos.x, g.position.z - this.lastCheckPos.z)
+          : 99
+        if (movedDist < 0.5) {
+          this.stuckT += this.progressT
+          if (this.stuckT > 2.5 && !this.repathForced) { this.repathT = 0; this.repathForced = true }
+          if (this.stuckT > 4 && !this.perceived && this.relocateCd <= 0) {
+            this.tryRelocate(playerPos, colliders)
+          }
+        } else {
+          this.stuckT = 0; this.repathForced = false
+        }
+        this.lastCheckPos = this.group.position.clone()
+        this.progressT = 0
+      }
     }
 
     // ---- procedural animation ----
@@ -740,6 +803,25 @@ export class Zombie {
         p.x += dx * push; p.z += dz * push
       }
     }
+  }
+
+  // By any means necessary: if this zombie genuinely cannot reach the player
+  // (sealed route, stuck behind elements), quietly reappear at a hidden spot
+  // near them and hunt again. Only used when the player can't currently see it.
+  tryRelocate(playerPos, colliders) {
+    const spot = findHiddenSpawnNear(playerPos, colliders)
+    if (!spot) { this.stuckT = 0; this.repathT = 0; return false }
+    this.group.position.set(spot.x, this.baseY, spot.z)
+    this.group.rotation.set(0, Math.atan2(playerPos.x - spot.x, playerPos.z - spot.z), 0)
+    this.memoryPos = playerPos.clone()
+    this.memoryAge = 0
+    this.path = null; this.pathIdx = 0; this.pathGoal = null; this.repathT = 0
+    this.searchPoint = null; this.searchIdx = 0; this.searchDwell = 0
+    this.blockedTimer = 0; this.stuckT = 0; this.repathForced = false
+    this.relocateCd = 6
+    this.lungeCd = Math.min(this.lungeCd, 0.4)
+    this.lastCheckPos = this.group.position.clone()
+    return true
   }
 
   damage(amount, part) {

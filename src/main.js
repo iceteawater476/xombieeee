@@ -158,14 +158,16 @@ const rig = buildWeaponRig()
 rig.rig.visible = false
 camera.add(rig.rig)
 const HIP_POS = {
-  rifle: new THREE.Vector3(0.23, -0.26, -0.62),
-  shotgun: new THREE.Vector3(0.215, -0.265, -0.6),
+  rifle: new THREE.Vector3(0.22, -0.25, -0.7),
+  shotgun: new THREE.Vector3(0.21, -0.255, -0.68),
   pistol: new THREE.Vector3(0.155, -0.22, -0.5),
 }
 const ADS_POS = {
-  rifle: new THREE.Vector3(0, -0.098, -0.68),
-  shotgun: new THREE.Vector3(0, -0.05, -0.66),
-  pistol: new THREE.Vector3(0, -0.044, -0.58),
+  // rifle optic tube centre sits at local y 0.098 — rig y -0.098 puts it dead
+  // centre, and z -0.5 brings the bore close enough to aim through
+  rifle: new THREE.Vector3(0, -0.098, -0.5),
+  shotgun: new THREE.Vector3(0, -0.05, -0.6),
+  pistol: new THREE.Vector3(0, -0.044, -0.55),
 }
 
 // ------------------------------------------------------------ particles
@@ -930,7 +932,10 @@ function startWave(n) {
   updateWeaponHUD(true)
 }
 
-function pickSpawnPoint() {
+function pickSpawnPoint(forceEdge = false) {
+  // Mix: many zombies now arrive via hidden mid-map points near the player
+  // (out of sight), the rest pour in from the perimeter gates.
+  if (!forceEdge && Math.random() < 0.45) return pickMidSpawnPoint()
   const pts = G.mapData.spawnPoints
   const pp = G.player.pos
   const far = pts.filter((p) => Math.hypot(p.x - pp.x, p.z - pp.z) > 22)
@@ -971,7 +976,7 @@ function pickMidSpawnPoint() {
     }
     if (!blocked) candidates.push(new THREE.Vector3(x, 0, z))
   }
-  if (!candidates.length) return pickSpawnPoint()
+  if (!candidates.length) return pickSpawnPoint(true)
   const hidden = candidates.filter((p) => !hasLOS(p.x, p.z, pp.x, pp.z, G.mapData.colliders))
   const pool = hidden.length ? hidden : candidates
   return pool[(Math.random() * pool.length) | 0]
@@ -1268,16 +1273,16 @@ function updateWeaponHUD(force) {
 // so Zombie.update can reach it via colliders.navGrid.
 function buildNavGrid(mapData) {
   const bd = mapData.bounds
-  const cell = 1.6
+  const cell = 1.15
   const cols = Math.ceil((bd.maxX - bd.minX) / cell)
   const rows = Math.ceil((bd.maxZ - bd.minZ) / cell)
   const blocked = new Uint8Array(cols * rows)
   for (const c of mapData.colliders) {
     if (c.top !== undefined && c.top <= 0.65) continue
-    const x0 = Math.max(0, Math.floor((c.minX - 0.38 - bd.minX) / cell))
-    const x1 = Math.min(cols - 1, Math.floor((c.maxX + 0.38 - bd.minX) / cell))
-    const z0 = Math.max(0, Math.floor((c.minZ - 0.38 - bd.minZ) / cell))
-    const z1 = Math.min(rows - 1, Math.floor((c.maxZ + 0.38 - bd.minZ) / cell))
+    const x0 = Math.max(0, Math.floor((c.minX - 0.32 - bd.minX) / cell))
+    const x1 = Math.min(cols - 1, Math.floor((c.maxX + 0.32 - bd.minX) / cell))
+    const z0 = Math.max(0, Math.floor((c.minZ - 0.32 - bd.minZ) / cell))
+    const z1 = Math.min(rows - 1, Math.floor((c.maxZ + 0.32 - bd.minZ) / cell))
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) blocked[z * cols + x] = 1
     }

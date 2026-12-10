@@ -175,3 +175,245 @@ export function textureFromFile(file) {
 export function defaultFaceUrl(slot) {
   return `faces/face${slot}.png`
 }
+
+// ============================================================================
+// Spherical head texture: the uploaded face photo is warped around a sphere
+// head (equirectangular 1024×512). Canvas centre (u=0.5) maps to the FRONT of
+// the sphere via texture offset, the seam lands at the back of the head, and
+// the remaining surface is filled with blended skin, ears, hair cap + back
+// hair, grime and jaw shadow so the photo wraps convincingly around the model.
+// ============================================================================
+const HEAD_PALETTES = [
+  { skin: '#9aa37e', hair: '#241d16', hairLight: '#4a3b2a' },
+  { skin: '#96916f', hair: '#16161a', hairLight: '#33333a' },
+  { skin: '#b09a7a', hair: '#8a8578', hairLight: '#b3aea0' },
+  { skin: '#8a9aa0', hair: '#201a14', hairLight: '#42362a' },
+  { skin: '#baa888', hair: '#2e2a24', hairLight: '#554c40' },
+  { skin: '#92826e', hair: '#6e6a62', hairLight: '#98948a' },
+]
+
+export function makeHeadTexture(source, slotIndex = 0) {
+  const W = 1024, H = 512
+  const c = makeCanvas(W) // square helper makes W×W; fix height below
+  c.height = H
+  const ctx = c.getContext('2d')
+  const pal = HEAD_PALETTES[slotIndex % HEAD_PALETTES.length]
+  const hairY = (x) => 96 + 79 * Math.pow(Math.abs(x - W / 2) / (W / 2), 1.6)
+
+  // skin base (vertical gradient + mottling)
+  const base = ctx.createLinearGradient(0, 0, 0, H)
+  base.addColorStop(0, pal.skin); base.addColorStop(0.55, pal.skin); base.addColorStop(1, '#6b6a58')
+  ctx.fillStyle = base; ctx.fillRect(0, 0, W, H)
+  for (let i = 0; i < 200; i++) {
+    ctx.fillStyle = `rgba(0,0,0,${0.03 + Math.random() * 0.07})`
+    ctx.beginPath()
+    ctx.ellipse(Math.random() * W, Math.random() * H, 6 + Math.random() * 36, 4 + Math.random() * 22, Math.random() * 3, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (let i = 0; i < 80; i++) {
+    ctx.fillStyle = `rgba(235,235,215,${0.03 + Math.random() * 0.05})`
+    ctx.beginPath()
+    ctx.arc(Math.random() * W, Math.random() * H, 4 + Math.random() * 18, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // the face photo at the centre-front, top corners rounded into the skin
+  if (source && (source.width || source.naturalWidth)) {
+    // Wider + vertically squashed: compensates sphere pole compression so
+    // eyes/mouth land on the front hemisphere at a natural size.
+    const fw = 440, fh = 360, fx = W / 2 - fw / 2, fy = 78
+    ctx.save()
+    ctx.beginPath()
+    if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 80)
+    else ctx.rect(fx, fy, fw, fh)
+    ctx.clip()
+    ctx.drawImage(source, fx, fy, fw, fh)
+    // cheek shading blends the photo edges into the surrounding skin
+    for (const [gx, dir] of [[fx, 1], [fx + fw, -1]]) {
+      const gr = ctx.createLinearGradient(gx, 0, gx + dir * 46, 0)
+      gr.addColorStop(0, 'rgba(0,0,0,0.34)'); gr.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = gr; ctx.fillRect(Math.min(gx, gx + dir * 46), fy, 46, fh)
+    }
+    ctx.restore()
+  }
+
+  // ears at the anatomical sides (±90° from the front)
+  for (const ex of [256, 768]) {
+    ctx.fillStyle = pal.skin
+    ctx.beginPath(); ctx.ellipse(ex, 272, 27, 42, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 4
+    ctx.beginPath(); ctx.ellipse(ex, 272, 27, 42, 0, 0, Math.PI * 2); ctx.stroke()
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 3
+    ctx.beginPath(); ctx.ellipse(ex, 274, 13, 24, 0, 0, Math.PI * 2); ctx.stroke()
+  }
+
+  // hair cap: top band with a curved hairline (higher at front, lower at back)
+  const hairGrad = ctx.createLinearGradient(0, 0, 0, 200)
+  hairGrad.addColorStop(0, pal.hairLight); hairGrad.addColorStop(1, pal.hair)
+  ctx.fillStyle = hairGrad
+  ctx.beginPath()
+  ctx.moveTo(0, 0); ctx.lineTo(W, 0); ctx.lineTo(W, 175)
+  ctx.quadraticCurveTo(W * 0.75, 118, W / 2, 96)
+  ctx.quadraticCurveTo(W * 0.25, 118, 0, 175)
+  ctx.closePath(); ctx.fill()
+  // back-of-head hair panel (wraps the seam at both canvas edges)
+  ctx.fillStyle = pal.hair
+  ctx.fillRect(0, 168, 74, 138); ctx.fillRect(W - 74, 168, 74, 138)
+  // strands
+  for (let i = 0; i < 110; i++) {
+    const x = Math.random() * W
+    const len = hairY(x) + Math.random() * 22
+    ctx.strokeStyle = Math.random() > 0.5 ? 'rgba(0,0,0,0.4)' : 'rgba(255,244,220,0.16)'
+    ctx.lineWidth = 1.5 + Math.random() * 2.5
+    ctx.beginPath(); ctx.moveTo(x, 0)
+    ctx.lineTo(x + (Math.random() - 0.5) * 16, len); ctx.stroke()
+  }
+  // sideburns
+  for (const sx of [306, 718]) {
+    ctx.fillStyle = pal.hair
+    ctx.beginPath()
+    ctx.moveTo(sx, 150); ctx.lineTo(sx + 26, 158); ctx.lineTo(sx + 20, 252); ctx.lineTo(sx + 2, 246)
+    ctx.closePath(); ctx.fill()
+  }
+  // grime streaks running down from the hairline
+  for (let i = 0; i < 14; i++) {
+    const x = 340 + Math.random() * 344
+    const y0 = hairY(x)
+    const gr = ctx.createLinearGradient(0, y0, 0, y0 + 90)
+    gr.addColorStop(0, 'rgba(30,26,18,0.22)'); gr.addColorStop(1, 'rgba(30,26,18,0)')
+    ctx.fillStyle = gr
+    ctx.fillRect(x, y0, 3 + Math.random() * 5, 50 + Math.random() * 60)
+  }
+  // jaw / neck shadow at the bottom pole
+  const neck = ctx.createLinearGradient(0, H - 70, 0, H)
+  neck.addColorStop(0, 'rgba(10,10,8,0)'); neck.addColorStop(1, 'rgba(10,10,8,0.5)')
+  ctx.fillStyle = neck; ctx.fillRect(0, H - 70, W, 70)
+  // subtle side vignette
+  for (const [gx, dir] of [[0, 1], [W, -1]]) {
+    const gr = ctx.createLinearGradient(gx, 0, gx + dir * 120, 0)
+    gr.addColorStop(0, 'rgba(0,0,0,0.18)'); gr.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = gr; ctx.fillRect(Math.min(gx, gx + dir * 120), 0, 120, H)
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.offset.x = 0.25 // canvas centre -> front of the sphere (+Z)
+  tex.anisotropy = 4
+  return tex
+}
+
+// ============================================================================
+// Outfit analysis: sample dominant colours from a full photo (shirt / pants /
+// skin / hair regions) and build wrap-around clothing textures with the
+// photo's own garments printed at the front of the torso and legs.
+// ============================================================================
+function avgRegion(ctx, w, h, rx, ry, rw, rh) {
+  const x0 = Math.floor(rx * w), y0 = Math.floor(ry * h)
+  const x1 = Math.floor((rx + rw) * w), y1 = Math.floor((ry + rh) * h)
+  const step = Math.max(3, Math.floor(w / 110))
+  let r = 0, g = 0, b = 0, n = 0
+  const img = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data
+  const iw = x1 - x0
+  for (let y = 0; y < y1 - y0; y += step) {
+    for (let x = 0; x < iw; x += step) {
+      const i = (y * iw + x) * 4
+      r += img[i]; g += img[i + 1]; b += img[i + 2]; n++
+    }
+  }
+  if (!n) return [128, 128, 128]
+  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)]
+}
+
+function fixBrightness(rgb, minLum, maxLum) {
+  const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+  if (lum <= 0.5) return [Math.round(minLum), Math.round(minLum), Math.round(minLum)]
+  let f = 1
+  if (lum < minLum) f = Math.min(3, minLum / lum)
+  else if (lum > maxLum) f = maxLum / lum
+  return rgb.map((v) => Math.max(0, Math.min(255, Math.round(v * f))))
+}
+
+export function analyzeOutfit(canvas) {
+  // Regions are fractions of the studio's portrait-guide capture (512×802):
+  // head circle at top-centre, dashed torso box in the middle, legs below it.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const w = canvas.width, h = canvas.height
+  return {
+    shirt: fixBrightness(avgRegion(ctx, w, h, 0.30, 0.38, 0.40, 0.34), 48, 205),
+    pants: fixBrightness(avgRegion(ctx, w, h, 0.36, 0.82, 0.28, 0.15), 26, 175),
+    skin: fixBrightness(avgRegion(ctx, w, h, 0.37, 0.07, 0.26, 0.20), 75, 215),
+    hair: fixBrightness(avgRegion(ctx, w, h, 0.35, 0.005, 0.30, 0.06), 14, 145),
+  }
+}
+
+const rgbStr = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+function fabricNoise(ctx, w, h, seed) {
+  let s = seed * 9301 + 49297
+  const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280 }
+  for (let i = 0; i < 2600; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)'
+    ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2)
+  }
+  // woven hints
+  ctx.strokeStyle = 'rgba(0,0,0,0.05)'; ctx.lineWidth = 1
+  for (let y = 0; y < h; y += 5) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke() }
+}
+
+export function makeOutfitTextures(sourceCanvas, colors) {
+  // Shirt wrap (1024×256): photo torso printed at canvas centre = model front
+  const sc = makeCanvas(1024); sc.height = 256
+  const sctx = sc.getContext('2d')
+  sctx.fillStyle = rgbStr(colors.shirt); sctx.fillRect(0, 0, 1024, 256)
+  const sg = sctx.createLinearGradient(0, 0, 0, 256)
+  sg.addColorStop(0, 'rgba(255,255,255,0.13)'); sg.addColorStop(0.8, 'rgba(0,0,0,0.10)'); sg.addColorStop(1, 'rgba(0,0,0,0.3)')
+  sctx.fillStyle = sg; sctx.fillRect(0, 0, 1024, 256)
+  if (sourceCanvas) {
+    const sw = sourceCanvas.width, sh = sourceCanvas.height
+    sctx.globalAlpha = 0.78
+    sctx.drawImage(sourceCanvas, sw * 0.18, sh * 0.33, sw * 0.64, sh * 0.47, 252, 6, 520, 244)
+    sctx.globalAlpha = 1
+    sctx.fillStyle = rgbStr(colors.shirt, 0.30); sctx.fillRect(252, 6, 520, 244)
+  }
+  // cloth folds
+  for (let i = 0; i < 30; i++) {
+    const x = Math.random() * 1024
+    const gr = sctx.createLinearGradient(x, 0, x + 14, 0)
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)')
+    sctx.fillStyle = gr; sctx.fillRect(x, 0, 14, 256)
+  }
+  fabricNoise(sctx, 1024, 256, 7)
+  // collar + hem
+  sctx.fillStyle = 'rgba(0,0,0,0.3)'; sctx.fillRect(442, 0, 140, 16)
+  sctx.fillStyle = 'rgba(0,0,0,0.28)'; sctx.fillRect(0, 238, 1024, 18)
+
+  // Pants wrap (1024×256)
+  const pc = makeCanvas(1024); pc.height = 256
+  const pctx = pc.getContext('2d')
+  pctx.fillStyle = rgbStr(colors.pants); pctx.fillRect(0, 0, 1024, 256)
+  const pg = pctx.createLinearGradient(0, 0, 0, 256)
+  pg.addColorStop(0, 'rgba(255,255,255,0.08)'); pg.addColorStop(1, 'rgba(0,0,0,0.32)')
+  pctx.fillStyle = pg; pctx.fillRect(0, 0, 1024, 256)
+  if (sourceCanvas) {
+    const sw = sourceCanvas.width, sh = sourceCanvas.height
+    pctx.globalAlpha = 0.62
+    pctx.drawImage(sourceCanvas, sw * 0.24, sh * 0.76, sw * 0.52, sh * 0.22, 252, 6, 520, 244)
+    pctx.globalAlpha = 1
+    pctx.fillStyle = rgbStr(colors.pants, 0.35); pctx.fillRect(252, 6, 520, 244)
+  }
+  fabricNoise(pctx, 1024, 256, 13)
+  pctx.fillStyle = 'rgba(0,0,0,0.3)'; pctx.fillRect(0, 236, 1024, 20) // cuffs
+  pctx.fillStyle = 'rgba(0,0,0,0.22)'; pctx.fillRect(0, 0, 1024, 12)  // waistband
+
+  const shirtTexture = new THREE.CanvasTexture(sc)
+  shirtTexture.colorSpace = THREE.SRGBColorSpace
+  shirtTexture.wrapS = THREE.RepeatWrapping
+  shirtTexture.offset.x = 0.5 // canvas centre -> cylinder front
+  shirtTexture.anisotropy = 4
+  const pantsTexture = new THREE.CanvasTexture(pc)
+  pantsTexture.colorSpace = THREE.SRGBColorSpace
+  pantsTexture.wrapS = THREE.RepeatWrapping
+  pantsTexture.offset.x = 0.5
+  pantsTexture.anisotropy = 4
+  return { shirtTexture, pantsTexture }
+}

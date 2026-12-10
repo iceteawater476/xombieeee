@@ -2,10 +2,10 @@
 // waves, pickups, HUD, minimap, menu/pause/game-over flow, touch controls.
 import * as THREE from 'three'
 import { buildMap, MAPS } from './maps.js'
-import { Zombie, ZOMBIE_TYPES, setFaceTextures, getFaceMaterials } from './zombie.js'
+import { Zombie, ZOMBIE_TYPES, setFaceTextures, getFaceMaterials, setSlotOutfit, getSlotOutfit } from './zombie.js'
 import { WEAPONS, WEAPON_ORDER, buildWeaponRig } from './weapons.js'
 import { Sfx } from './audio.js'
-import { loadFaceTextures, FACE_COUNT } from './faces.js'
+import { loadFaceTextures, analyzeOutfit, FACE_COUNT } from './faces.js'
 import { glowTexture } from './textures.js'
 
 const $ = (id) => document.getElementById(id)
@@ -19,6 +19,61 @@ function storeSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } cat
 const settings = Object.assign({ sens: 1, volume: 0.8, quality: 'high', muted: false },
   storeGet('deadfall_settings', {}))
 function saveSettings() { storeSet('deadfall_settings', settings) }
+
+// ------------------------------------------------------------ progression (weapon unlocks)
+const XP_THRESHOLDS = [0, 400, 1100, 2200, 3800, 6000, 9000, 13000]
+function levelForXp(xp) {
+  let lv = 1
+  while (lv < XP_THRESHOLDS.length && xp >= XP_THRESHOLDS[lv]) lv++
+  return lv
+}
+const progress = Object.assign({ xp: 0, kills: 0 }, storeGet('deadfall_progress', {}))
+function isUnlocked(id) { return levelForXp(progress.xp) >= (WEAPONS[id].levelReq || 1) }
+function refreshArsenalUI() {
+  const lv = levelForXp(progress.xp)
+  for (const id of WEAPON_ORDER) {
+    const el = $(`unlock-${id}`)
+    if (!el) continue
+    const w = WEAPONS[id]
+    if (isUnlocked(id)) {
+      el.textContent = id === G.currentWeapon ? `EQUIPPED · LV ${w.levelReq}` : `UNLOCKED · LV ${w.levelReq}`
+      el.classList.remove('locked')
+    } else {
+      el.textContent = `LOCKED · LV ${w.levelReq}`
+      el.classList.add('locked')
+    }
+  }
+  const bar = $('xpBar'), txt = $('xpText')
+  if (bar && txt) {
+    const cur = XP_THRESHOLDS[lv - 1] || 0
+    const next = XP_THRESHOLDS[lv]
+    const pct = next ? Math.min(100, ((progress.xp - cur) / (next - cur)) * 100) : 100
+    bar.style.width = pct.toFixed(1) + '%'
+    txt.textContent = next
+      ? `LV ${lv} · ${progress.xp} XP · ${next - progress.xp} XP TO LV ${lv + 1} · ${progress.kills} LIFETIME KILLS`
+      : `LV ${lv} · ${progress.xp} XP · MAX LEVEL · ${progress.kills} LIFETIME KILLS`
+  }
+}
+function awardXP(n) {
+  if (n <= 0) return
+  const beforeLevel = levelForXp(progress.xp)
+  const beforeUnlocked = WEAPON_ORDER.filter(isUnlocked)
+  progress.xp += n
+  storeSet('deadfall_progress', progress)
+  const afterLevel = levelForXp(progress.xp)
+  refreshArsenalUI()
+  if (typeof updateWeaponHUD === 'function') updateWeaponHUD(true)
+  if (afterLevel > beforeLevel) {
+    const newly = WEAPON_ORDER.filter((id) => isUnlocked(id) && !beforeUnlocked.includes(id))
+    if (newly.length && G.mode === 'playing') {
+      const names = newly.map((id) => WEAPONS[id].name).join(' + ')
+      showBanner('LEVEL UP', `${names} UNLOCKED`)
+      sfx.waveHorn(); sfx.pickup()
+    } else if (newly.length) {
+      toast(`ARSENAL: ${newly.map((id) => WEAPONS[id].name).join(' + ')} UNLOCKED`)
+    }
+  }
+}
 
 // ------------------------------------------------------------ state
 const G = {
@@ -339,8 +394,10 @@ addEventListener('mousemove', (e) => {
 })
 addEventListener('wheel', (e) => {
   if (G.mode !== 'playing') return
-  const i = WEAPON_ORDER.indexOf(G.currentWeapon)
-  const n = WEAPON_ORDER[(i + (e.deltaY > 0 ? 1 : WEAPON_ORDER.length - 1)) % WEAPON_ORDER.length]
+  const owned = WEAPON_ORDER.filter(isUnlocked)
+  if (owned.length < 2) return
+  const i = owned.indexOf(G.currentWeapon)
+  const n = owned[(i + (e.deltaY > 0 ? 1 : owned.length - 1)) % owned.length]
   switchWeapon(n)
 }, { passive: true })
 
@@ -634,14 +691,20 @@ function resetAmmo() {
   for (const id of WEAPON_ORDER) {
     G.ammo[id] = { mag: WEAPONS[id].magSize, reserve: WEAPONS[id].startReserve }
   }
-  G.currentWeapon = 'rifle'
+  // Progressive unlocks: pistol first, rifle once earned (Level 3).
+  G.currentWeapon = isUnlocked('rifle') ? 'rifle' : 'pistol'
   G.reloading = false; G.switching = 0; G.fireCd = 0; G.pumpT = -1
   G.adsAmt = 0
-  for (const id of WEAPON_ORDER) rig.models[id].group.visible = id === 'rifle'
+  for (const id of WEAPON_ORDER) rig.models[id].group.visible = id === G.currentWeapon
 }
 
 function switchWeapon(id) {
   if (G.mode !== 'playing' || id === G.currentWeapon || G.switching > 0.12) return
+  if (!isUnlocked(id)) {
+    toast(`LOCKED — ${WEAPONS[id].name} AT LEVEL ${WEAPONS[id].levelReq}`)
+    sfx.dryFire()
+    return
+  }
   G.reloading = false
   $('reloadBarWrap').classList.add('hidden')
   const prev = rig.models[G.currentWeapon]
@@ -787,6 +850,8 @@ function onZombieKilled(zombie, part) {
   let pts = zombie.def.score
   if (headshotKill) pts += 50
   G.stats.score += pts
+  progress.kills++
+  awardXP(zombie.type === 'brute' ? 30 : headshotKill ? 15 : 10)
   sfx.zombieDie()
   burst(zombie.group.position.clone().add(new THREE.Vector3(0, 1.2 * zombie.scale, 0)), 0x8a1810, 22, 3.4, 0.7, 7, 1.4)
   if (headshotKill) toast(`HEADSHOT · +${pts}`)
@@ -802,14 +867,14 @@ function onZombieKilled(zombie, part) {
 
 // ------------------------------------------------------------ waves
 function waveComposition(n) {
-  const total = 6 + n * 3
-  const brutes = n >= 3 ? Math.min(1 + Math.floor((n - 3) / 2), 4) : 0
+  const total = 8 + n * 5
+  const brutes = n >= 3 ? Math.min(1 + Math.floor((n - 3) / 2), 5) : 0
   const q = []
   for (let i = 0; i < total - brutes; i++) {
     const r = Math.random()
     let type = 'walker'
-    if (n >= 4 && r < 0.12) type = 'crawler'
-    else if (n >= 2 && r < 0.12 + Math.min(0.14 + n * 0.015, 0.34)) type = 'runner'
+    if (n >= 4 && r < 0.14) type = 'crawler'
+    else if (n >= 2 && r < 0.14 + Math.min(0.16 + n * 0.02, 0.42)) type = 'runner'
     q.push(type)
   }
   // shuffle, then push brutes into the back half so they arrive as the wave peaks
@@ -824,9 +889,10 @@ function waveComposition(n) {
 function startWave(n) {
   G.wave = n
   G.spawnQueue = waveComposition(n)
-  G.spawnInterval = clamp(2.1 - n * 0.14, 0.55, 2.1)
+  G.spawnInterval = clamp(1.5 - n * 0.09, 0.35, 1.5)
   G.spawnTimer = 0.2
-  G.aliveCap = Math.min(9 + n * 2, 24)
+  const qualityScale = settings.quality === 'low' ? 0.6 : settings.quality === 'medium' ? 0.8 : 1
+  G.aliveCap = Math.round(Math.min(14 + n * 3, 34) * qualityScale)
   $('waveLabel').textContent = `WAVE ${n}`
   $('intermission').classList.add('hidden')
   showBanner(`WAVE ${n}`, n >= 3 && n % 2 === 1 ? 'BRUTES INBOUND' : 'HOSTILES INBOUND')
@@ -837,7 +903,7 @@ function startWave(n) {
 function pickSpawnPoint() {
   const pts = G.mapData.spawnPoints
   const pp = G.player.pos
-  const far = pts.filter((p) => Math.hypot(p.x - pp.x, p.z - pp.z) > 17)
+  const far = pts.filter((p) => Math.hypot(p.x - pp.x, p.z - pp.z) > 22)
   const pool = far.length ? far : pts
   const p = pool[(Math.random() * pool.length) | 0]
   return new THREE.Vector3(p.x + (Math.random() - 0.5) * 3, 0, p.z + (Math.random() - 0.5) * 3)
@@ -847,7 +913,7 @@ function spawnZombie(type) {
   const z = new Zombie(type, true)
   const hpScale = 1 + (G.wave - 1) * 0.07
   z.maxHp = z.hp = Math.round(z.maxHp * hpScale)
-  z.speed *= Math.min(1 + (G.wave - 1) * 0.015, 1.28)
+  z.speed *= Math.min(1 + Math.max(0, G.wave - 1) * 0.03, 1.45)
   const pos = pickSpawnPoint()
   z.group.position.set(pos.x, z.baseY - 1.9, pos.z)
   z.group.rotation.y = Math.atan2(G.player.pos.x - pos.x, G.player.pos.z - pos.z)
@@ -873,6 +939,7 @@ function updateWaves(dt) {
     // wave cleared
     const bonus = 200 + G.wave * 50
     G.stats.score += bonus
+    awardXP(40 + G.wave * 20)
     G.waveCleared = G.wave
     showBanner('WAVE CLEARED', `+${bonus} BONUS · REARM AND RELOAD`)
     sfx.pickup()
@@ -890,7 +957,8 @@ function updateWaves(dt) {
 }
 
 function updateZombies(dt) {
-  const pp = G.player.pos.clone()
+  // Zombies cut the corner: they target where the player is heading.
+  const pp = G.player.pos.clone().addScaledVector(G.player.vel, 0.35)
   pp.y = 0
   for (let i = G.zombies.length - 1; i >= 0; i--) {
     const z = G.zombies[i]
@@ -1019,10 +1087,13 @@ function updateWeaponHUD(force) {
   $('ammoMag').classList.toggle('low', a.mag <= Math.ceil(w.magSize * 0.25))
   $('ammoReserve').textContent = `/ ${a.reserve}`
   $('weaponName').textContent = w.name
+  const adsDot = $('adsDot')
+  if (adsDot) adsDot.dataset.weapon = G.currentWeapon
   document.querySelectorAll('.wslot').forEach((el) => {
     const id = el.dataset.weapon
     el.classList.toggle('active', id === G.currentWeapon)
     el.classList.toggle('empty', G.ammo[id].mag + G.ammo[id].reserve <= 0)
+    el.classList.toggle('locked', !isUnlocked(id))
   })
   void force
 }
@@ -1229,6 +1300,11 @@ function updateGame(dt) {
   const spreadPx = 5 + w.spreadHip * 900 * (1 - G.adsAmt * 0.8) + (Math.hypot(P.vel.x, P.vel.z) * 0.7)
   $('crosshair').style.setProperty('--gap', `${spreadPx.toFixed(1)}px`)
   $('crosshair').classList.toggle('ads', G.adsAmt > 0.55)
+  // working gunsight: optic fades in as the weapon raises to the eye
+  const adsDot = $('adsDot')
+  if (adsDot) {
+    adsDot.style.opacity = G.adsAmt > 0.45 ? String(Math.min(1, (G.adsAmt - 0.45) / 0.4)) : '0'
+  }
 
   // timed UI effects
   if (G.bannerT > 0) {
@@ -1278,8 +1354,8 @@ function animate() {
   if (G.mode === 'menu' || G.mode === 'loading') {
     if (G.scene && G.menuMapData) {
       const t = clock.elapsedTime
-      camera.position.set(Math.sin(t * 0.055) * 36, 13.5 + Math.sin(t * 0.1) * 2.5, Math.cos(t * 0.055) * 36)
-      camera.lookAt(0, 2, 0)
+      camera.position.set(Math.sin(t * 0.055) * 50, 17 + Math.sin(t * 0.1) * 2.5, Math.cos(t * 0.055) * 50)
+      camera.lookAt(0, 3, 0)
       // wandering target for backdrop zombies
       const target = new THREE.Vector3(Math.sin(t * 0.07) * 16, 0, Math.cos(t * 0.07) * 16)
       for (const z of G.menuZombies) z.update(dt, target, G.mapData.colliders, G.menuZombies, null)
@@ -1379,16 +1455,32 @@ function updateFaceSlotUI(i, isCustom, note) {
     .forEach((b) => b.classList.toggle('hidden', !isCustom))
 }
 
-function applyCustomFace(slot, canvas, dataUrl) {
+const FACE_SLOT_PREFIX = 'deadfall_custom_slot_'
+
+function applyCustomFace(slot, canvas, dataUrl, opts = {}) {
   if (G.faceTextures[slot] && customFaceCanvases[slot]) G.faceTextures[slot].dispose()
   G.faceTextures[slot] = canvasFaceTexture(canvas)
   customFaceCanvases[slot] = canvas
+  // outfit (when generated from a full photo) or clear any previous outfit
+  setSlotOutfit(slot, opts.outfit || null)
   setFaceTextures(G.faceTextures)
   refreshZombieFaces()
   const img = $(`faceImg${slot}`)
   if (img) img.src = dataUrl
-  try { localStorage.setItem(FACE_STORE_PREFIX + slot, dataUrl) } catch { /* quota/unavailable: still live this session */ }
-  updateFaceSlotUI(slot, true)
+  const record = {
+    face: dataUrl,
+    mode: opts.mode || 'face',
+    outfitSrc: opts.outfit ? opts.outfit.sourceCanvas.toDataURL('image/jpeg', 0.85) : null,
+    colors: opts.outfit ? opts.outfit.colors : null,
+    ts: Date.now(),
+  }
+  try {
+    localStorage.setItem(FACE_SLOT_PREFIX + slot, JSON.stringify(record))
+    localStorage.removeItem(FACE_STORE_PREFIX + slot)
+  } catch {
+    try { localStorage.setItem(FACE_STORE_PREFIX + slot, dataUrl) } catch { /* quota: live this session only */ }
+  }
+  updateFaceSlotUI(slot, true, opts.outfit ? '★ OUTFIT MODEL — SAVED' : undefined)
 }
 
 function restoreShippedFace(slot) {
@@ -1396,7 +1488,11 @@ function restoreShippedFace(slot) {
   if (!shipped) return
   if (customFaceCanvases[slot]) { G.faceTextures[slot].dispose(); delete customFaceCanvases[slot] }
   G.faceTextures[slot] = shipped
-  try { localStorage.removeItem(FACE_STORE_PREFIX + slot) } catch { /* ignore */ }
+  setSlotOutfit(slot, null)
+  try {
+    localStorage.removeItem(FACE_STORE_PREFIX + slot)
+    localStorage.removeItem('deadfall_custom_slot_' + slot)
+  } catch { /* ignore */ }
   setFaceTextures(G.faceTextures)
   refreshZombieFaces()
   const img = $(`faceImg${slot}`)
@@ -1406,15 +1502,16 @@ function restoreShippedFace(slot) {
   $('faceStatus').innerHTML = `Face ${slot + 1} reset to the shipped face.`
 }
 
-async function assignFaceFiles(files, preferredStart = null) {
+// Map uploaded files to slots: faceN.* names land in slot N, the rest fill
+// the remaining slots in order (starting at preferredStart when given).
+function buildAssignments(files, preferredStart = null) {
   const list = [...files].filter((f) => f && f.type.startsWith('image/'))
-  if (!list.length) return
-  // Files named faceN.* go to slot N; the rest fill slots in order.
   const assignments = new Map()
-  const unnamed = []
+  if (!list.length) return []
   if (preferredStart !== null && list.length === 1) {
     assignments.set(preferredStart, list[0])
   } else {
+    const unnamed = []
     for (const f of list) {
       const m = f.name.match(/face(\d)/i)
       const n = m ? Number(m[1]) : 0
@@ -1429,11 +1526,17 @@ async function assignFaceFiles(files, preferredStart = null) {
       cursor++
     }
   }
+  return [...assignments.entries()].sort((a, b) => a[0] - b[0]).map(([slot, file]) => ({ slot, file }))
+}
+
+// Immediate apply (no cropping UI) — used by the debug API / programmatic uploads.
+async function assignFaceFiles(files, preferredStart = null) {
+  const assignments = buildAssignments(files, preferredStart)
   const done = []
-  for (const [slot, file] of [...assignments.entries()].sort((a, b) => a[0] - b[0])) {
+  for (const { slot, file } of assignments) {
     try {
       const canvas = await processFileToFaceCanvas(file)
-      applyCustomFace(slot, canvas, canvas.toDataURL('image/jpeg', 0.88))
+      applyCustomFace(slot, canvas, canvas.toDataURL('image/jpeg', 0.88), { mode: 'face' })
       done.push({ slot, name: file.name })
     } catch (err) {
       console.error('Face upload failed:', file.name, err)
@@ -1448,15 +1551,193 @@ async function assignFaceFiles(files, preferredStart = null) {
   }
 }
 
-// Re-apply faces saved from earlier visits on this device.
+// ------------------------------------------------------------ crop studio
+// Interactive cropping: Face mode crops a square for the spherical head wrap;
+// Full Model mode crops a portrait, samples the clothes in the photo, prints
+// them onto the torso/legs and also derives the face from the head region.
+let studio = null
+
+function studioDrawParams(outW, outH) {
+  const img = studio.queue[studio.idx].img
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height
+  const base = Math.max(outW / iw, outH / ih) * (studio.zoom / 100)
+  const dw = iw * base, dh = ih * base
+  return {
+    dw, dh,
+    dx: (outW - dw) / 2 + studio.panX * (outW / 520),
+    dy: (outH - dh) / 2 + studio.panY * (outH / 520),
+  }
+}
+function studioBuildCanvas(outW, outH) {
+  const c = document.createElement('canvas')
+  c.width = outW; c.height = outH
+  const { dw, dh, dx, dy } = studioDrawParams(outW, outH)
+  c.getContext('2d').drawImage(studio.queue[studio.idx].img, dx, dy, dw, dh)
+  return c
+}
+// Capture exactly the portrait guide rect shown in the preview (512×802), so
+// what the user frames is what gets sampled/printed as the outfit.
+function studioBuildOutfitCanvas() {
+  const stage = studioBuildCanvas(520, 520)
+  const c = document.createElement('canvas')
+  c.width = 512; c.height = 802
+  c.getContext('2d').drawImage(stage, 110, 25, 300, 470, 0, 0, 512, 802)
+  return c
+}
+function drawStudio() {
+  if (!studio) return
+  const cv = $('cropCanvas'), ctx = cv.getContext('2d')
+  const S = 520
+  ctx.fillStyle = '#14161a'; ctx.fillRect(0, 0, S, S)
+  const { dw, dh, dx, dy } = studioDrawParams(S, S)
+  ctx.drawImage(studio.queue[studio.idx].img, dx, dy, dw, dh)
+  const guide = studio.mode === 'outfit'
+    ? { x: 110, y: 25, w: 300, h: 470 }
+    : { x: 100, y: 100, w: 320, h: 320 }
+  // dim everything outside the guide
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, S, S)
+  ctx.rect(guide.x, guide.y, guide.w, guide.h)
+  ctx.fillStyle = 'rgba(0,0,0,0.48)'
+  ctx.fill('evenodd')
+  ctx.restore()
+  ctx.strokeStyle = '#c8d24a'; ctx.lineWidth = 3
+  ctx.strokeRect(guide.x, guide.y, guide.w, guide.h)
+  ctx.strokeStyle = 'rgba(200,210,74,0.35)'; ctx.lineWidth = 1
+  for (let i = 1; i < 3; i++) {
+    ctx.beginPath()
+    ctx.moveTo(guide.x + (guide.w / 3) * i, guide.y); ctx.lineTo(guide.x + (guide.w / 3) * i, guide.y + guide.h)
+    ctx.moveTo(guide.x, guide.y + (guide.h / 3) * i); ctx.lineTo(guide.x + guide.w, guide.y + (guide.h / 3) * i)
+    ctx.stroke()
+  }
+  if (studio.mode === 'face') {
+    ctx.strokeStyle = '#ffb84a'; ctx.lineWidth = 2.5
+    ctx.beginPath(); ctx.ellipse(260, 262, 132, 152, 0, 0, Math.PI * 2); ctx.stroke()
+  } else {
+    ctx.strokeStyle = '#ffb84a'; ctx.lineWidth = 2.5
+    ctx.beginPath(); ctx.arc(260, 108, 74, 0, Math.PI * 2); ctx.stroke()
+    ctx.setLineDash([9, 6]); ctx.strokeStyle = '#c8d24a'
+    ctx.strokeRect(185, 190, 150, 210)
+    ctx.setLineDash([])
+  }
+  // live previews
+  const fp = $('cropFacePrev'); if (fp) { const c = fp.getContext('2d'); c.clearRect(0, 0, 96, 96); const p = studioDrawParams(96, 96); c.drawImage(studio.queue[studio.idx].img, p.dx, p.dy, p.dw, p.dh); c.strokeStyle = '#ffb84a'; c.lineWidth = 2; c.beginPath(); c.ellipse(48, 49, 30, 35, 0, 0, Math.PI * 2); c.stroke() }
+  const op = $('cropOutfitPrev'); if (op) { const c = op.getContext('2d'); c.clearRect(0, 0, 96, 120); c.drawImage(cv, 110, 25, 300, 470, 0, 0, 96, 120) }
+  const item = studio.queue[studio.idx]
+  $('cropQueueLabel').textContent = `FACE ${item.slot + 1} · ${item.file.name} · photo ${studio.idx + 1}/${studio.queue.length}`
+  $('cropApply').textContent = studio.idx < studio.queue.length - 1 ? 'APPLY & NEXT →' : 'APPLY TO ZOMBIE'
+}
+function syncStudioSliders() {
+  if (!studio) return
+  $('cropZoom').value = studio.zoom; $('cropZoomVal').textContent = (studio.zoom / 100).toFixed(1) + '×'
+  $('cropPanX').value = studio.panX; $('cropPanXVal').textContent = Math.round(studio.panX)
+  $('cropPanY').value = studio.panY; $('cropPanYVal').textContent = Math.round(studio.panY)
+  $('cropModeFace').classList.toggle('active', studio.mode === 'face')
+  $('cropModeOutfit').classList.toggle('active', studio.mode === 'outfit')
+}
+function showStudioItem() {
+  studio.zoom = 140; studio.panX = 0; studio.panY = 0
+  syncStudioSliders(); drawStudio()
+}
+async function openStudioForFiles(files, preferredStart = null) {
+  const assignments = buildAssignments(files, preferredStart)
+  if (!assignments.length) {
+    $('faceStatus').textContent = 'Could not read those images — try PNG or JPG files.'
+    return
+  }
+  const queue = []
+  for (const a of assignments) {
+    try {
+      const url = URL.createObjectURL(a.file)
+      const img = await loadImageEl(url)
+      queue.push({ slot: a.slot, file: a.file, img, url })
+    } catch (err) { console.error('Studio image load failed:', a.file.name, err) }
+  }
+  if (!queue.length) return
+  studio = { queue, idx: 0, mode: 'face', zoom: 140, panX: 0, panY: 0 }
+  $('cropStudio').classList.remove('hidden')
+  sfx.init()
+  showStudioItem()
+}
+function closeStudio(cancelled = false) {
+  if (!studio) return
+  for (let i = studio.idx; i < studio.queue.length; i++) URL.revokeObjectURL(studio.queue[i].url)
+  studio = null
+  $('cropStudio').classList.add('hidden')
+  if (cancelled) $('faceStatus').textContent = 'Crop cancelled — faces unchanged.'
+}
+function applyStudioItem() {
+  if (!studio) return
+  const item = studio.queue[studio.idx]
+  const slot = item.slot
+  if (studio.mode === 'outfit') {
+    const srcCanvas = studioBuildOutfitCanvas()
+    const colors = analyzeOutfit(srcCanvas)
+    const faceCanvas = document.createElement('canvas')
+    faceCanvas.width = faceCanvas.height = FACE_SIZE
+    faceCanvas.getContext('2d').drawImage(srcCanvas, 86, 0, 340, 340, 0, 0, FACE_SIZE, FACE_SIZE)
+    applyCustomFace(slot, faceCanvas, faceCanvas.toDataURL('image/jpeg', 0.88),
+      { mode: 'outfit', outfit: { sourceCanvas: srcCanvas, colors } })
+    $('faceStatus').innerHTML = `Full model applied to face ${slot + 1}: clothes sampled from the photo (shirt ${colors.shirt.join(',')}) and wrapped onto the zombie. Saved on this device.`
+  } else {
+    const canvas = studioBuildCanvas(512, 512)
+    applyCustomFace(slot, canvas, canvas.toDataURL('image/jpeg', 0.88), { mode: 'face' })
+    $('faceStatus').innerHTML = `Face crop applied to slot ${slot + 1} — the photo now wraps the 3D head. Saved on this device.`
+  }
+  sfx.pickup()
+  URL.revokeObjectURL(item.url)
+  studio.idx++
+  if (studio.idx >= studio.queue.length) {
+    studio = null
+    $('cropStudio').classList.add('hidden')
+  } else {
+    showStudioItem()
+  }
+}
+function wireCropStudio() {
+  $('cropModeFace').addEventListener('click', () => { if (studio) { studio.mode = 'face'; syncStudioSliders(); drawStudio() } })
+  $('cropModeOutfit').addEventListener('click', () => { if (studio) { studio.mode = 'outfit'; syncStudioSliders(); drawStudio() } })
+  $('cropZoom').addEventListener('input', (e) => { if (studio) { studio.zoom = Number(e.target.value); $('cropZoomVal').textContent = (studio.zoom / 100).toFixed(1) + '×'; drawStudio() } })
+  $('cropPanX').addEventListener('input', (e) => { if (studio) { studio.panX = Number(e.target.value); $('cropPanXVal').textContent = Math.round(studio.panX); drawStudio() } })
+  $('cropPanY').addEventListener('input', (e) => { if (studio) { studio.panY = Number(e.target.value); $('cropPanYVal').textContent = Math.round(studio.panY); drawStudio() } })
+  const cv = $('cropCanvas')
+  let dragging = false, lx = 0, ly = 0
+  cv.addEventListener('pointerdown', (e) => { if (!studio) return; dragging = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId) })
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragging || !studio) return
+    const scale = 520 / cv.getBoundingClientRect().width
+    studio.panX = clamp(studio.panX + (e.clientX - lx) * scale, -160, 160)
+    studio.panY = clamp(studio.panY + (e.clientY - ly) * scale, -160, 160)
+    lx = e.clientX; ly = e.clientY
+    syncStudioSliders(); drawStudio()
+  })
+  const endDrag = () => { dragging = false }
+  cv.addEventListener('pointerup', endDrag)
+  cv.addEventListener('pointercancel', endDrag)
+  $('cropApply').addEventListener('click', applyStudioItem)
+  $('cropCancel').addEventListener('click', () => closeStudio(true))
+}
+
+// Re-apply faces/outfits saved from earlier visits on this device.
+// New format (deadfall_custom_slot_N): {face, outfitSrc, colors, mode}.
+// Falls back to the legacy plain-face key for uploads from older builds.
 async function loadStoredCustomFaces() {
   let restored = 0
   for (let i = 0; i < FACE_COUNT; i++) {
-    let dataUrl = null
-    try { dataUrl = localStorage.getItem(FACE_STORE_PREFIX + i) } catch { /* ignore */ }
-    if (!dataUrl) continue
     try {
-      const img = await loadImageEl(dataUrl)
+      let record = null
+      try {
+        const raw = localStorage.getItem(FACE_SLOT_PREFIX + i)
+        if (raw) record = JSON.parse(raw)
+      } catch { /* ignore */ }
+      if (!record || !record.face) {
+        let legacy = null
+        try { legacy = localStorage.getItem(FACE_STORE_PREFIX + i) } catch { /* ignore */ }
+        if (legacy) record = { face: legacy, mode: 'face' }
+      }
+      if (!record || !record.face) continue
+      const img = await loadImageEl(record.face)
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = FACE_SIZE
       const side = Math.min(img.naturalWidth, img.naturalHeight)
@@ -1466,8 +1747,23 @@ async function loadStoredCustomFaces() {
       G.faceTextures[i] = canvasFaceTexture(canvas)
       customFaceCanvases[i] = canvas
       const el = $(`faceImg${i}`)
-      if (el) el.src = dataUrl
-      updateFaceSlotUI(i, true)
+      if (el) el.src = record.face
+      if (record.outfitSrc) {
+        try {
+          const oimg = await loadImageEl(record.outfitSrc)
+          const oc = document.createElement('canvas')
+          oc.width = oimg.naturalWidth; oc.height = oimg.naturalHeight
+          oc.getContext('2d').drawImage(oimg, 0, 0)
+          const colors = (record.colors && record.colors.shirt) ? record.colors : analyzeOutfit(oc)
+          setSlotOutfit(i, { sourceCanvas: oc, colors })
+          updateFaceSlotUI(i, true, '★ OUTFIT MODEL — SAVED')
+        } catch (err) {
+          console.error('Stored outfit failed to load:', err)
+          updateFaceSlotUI(i, true)
+        }
+      } else {
+        updateFaceSlotUI(i, true)
+      }
       restored++
     } catch (err) { console.error('Stored face failed to load:', err) }
   }
@@ -1497,7 +1793,7 @@ function buildFaceGrid() {
     slot.addEventListener('dragleave', () => slot.classList.remove('dragover'))
     slot.addEventListener('drop', (e) => {
       e.preventDefault(); slot.classList.remove('dragover')
-      if (e.dataTransfer.files.length) assignFaceFiles(e.dataTransfer.files, i)
+      if (e.dataTransfer.files.length) openStudioForFiles(e.dataTransfer.files, i)
     })
   }
   grid.querySelectorAll('[data-action="upload"]').forEach((btn) => {
@@ -1527,7 +1823,7 @@ function buildFaceGrid() {
   panel.addEventListener('drop', (e) => {
     if (e.dataTransfer.files.length && !e.target.closest('.face-slot')) {
       e.preventDefault()
-      assignFaceFiles(e.dataTransfer.files, null)
+      openStudioForFiles(e.dataTransfer.files, null)
     }
   })
   $('btnUploadAll').addEventListener('click', () => {
@@ -1539,8 +1835,9 @@ $('faceUpload').addEventListener('change', async (e) => {
   const files = [...e.target.files]
   e.target.value = ''
   if (!files.length) { pendingFaceSlot = -1; return }
-  await assignFaceFiles(files, pendingFaceSlot >= 0 ? pendingFaceSlot : null)
+  const preferred = pendingFaceSlot >= 0 ? pendingFaceSlot : null
   pendingFaceSlot = -1
+  await openStudioForFiles(files, preferred)
 })
 function wireSettings() {
   const sens = $('sensSlider'), vol = $('volSlider'), qual = $('qualitySelect')
@@ -1607,7 +1904,9 @@ async function boot() {
   applyQuality()
   wireSettings()
   buildFaceGrid()
+  wireCropStudio()
   refreshBestLabels()
+  refreshArsenalUI()
   $('mapTips').innerHTML = MAP_TIPS.city
   selectMapSilent('city')
 
@@ -1657,7 +1956,8 @@ function selectMapSilent(id) {
 window.__deadfall = {
   G, camera, renderer, startRun, spawnZombie, switchWeapon, tryShoot, THREE,
   setAds: (v) => { adsHeld = !!v }, setFiring: (v) => { firing = !!v },
-  assignFaceFiles, restoreShippedFace, customFaceCanvases,
+  assignFaceFiles, openStudioForFiles, restoreShippedFace, customFaceCanvases,
+  getStudio: () => studio, awardXP, isUnlocked, startWave, progress, getSlotOutfit,
 }
 
 applyQuality()

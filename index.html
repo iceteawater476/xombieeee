@@ -25,6 +25,11 @@
         <span class="ch t"></span><span class="ch b"></span><span class="ch l"></span><span class="ch r"></span>
         <span class="ch-dot"></span>
       </div>
+      <!-- working gunsight: red-dot optic (rifle) / bead+post (shotgun+pistol), shown on ADS -->
+      <div id="adsDot" data-weapon="rifle" style="opacity:0">
+        <span class="ads-ring"></span>
+        <span class="ads-center"></span>
+      </div>
       <div id="hitmarker"><span></span><span></span><span></span><span></span></div>
 
       <div id="hudTopLeft">
@@ -109,7 +114,7 @@
                 <span class="map-name">DEAD CITY</span>
                 <span class="map-sub">DOWNTOWN RUINS</span>
                 <span class="map-desc">Overcast streets, blown-out towers and wrecks. Tight corners — watch the alleys.</span>
-                <span class="map-tags">Overcast · 90×90 m · <i class="stars">★★☆</i> Hot zone</span>
+                <span class="map-tags">Overcast · 120×120 m · <i class="stars">★★☆</i> Hot zone</span>
                 <span class="map-best" data-best="city"></span>
               </span>
             </button>
@@ -119,7 +124,7 @@
                 <span class="map-name">DUSTFALL COMPOUND</span>
                 <span class="map-sub">MILITARY OUTPOST</span>
                 <span class="map-desc">A desert base at golden hour. Open sight-lines, watchtowers and long-range lanes.</span>
-                <span class="map-tags">Golden hour · 100×100 m · <i class="stars">★☆☆</i> Warm-up</span>
+                <span class="map-tags">Golden hour · 130×130 m · <i class="stars">★☆☆</i> Warm-up</span>
                 <span class="map-best" data-best="military"></span>
               </span>
             </button>
@@ -129,7 +134,7 @@
                 <span class="map-name">WESTFIELD UNIVERSITY</span>
                 <span class="map-sub">UNIVERSITY CAMPUS</span>
                 <span class="map-desc">Autumn quad, clock tower and lecture halls. Open lawns funnel the horde — hold the fountain plaza.</span>
-                <span class="map-tags">Autumn afternoon · 90×90 m · <i class="stars">★★☆</i> Hot zone</span>
+                <span class="map-tags">Autumn afternoon · 120×120 m · <i class="stars">★★☆</i> Hot zone</span>
                 <span class="map-best" data-best="campus"></span>
               </span>
             </button>
@@ -139,7 +144,7 @@
                 <span class="map-name">HOLLOWCREEK</span>
                 <span class="map-sub">GRAVEYARD</span>
                 <span class="map-desc">Fog, dead trees and the old mausoleum. Visibility is poor — bring a flashlight (F).</span>
-                <span class="map-tags">Night · 80×80 m · <i class="stars">★★★</i> Nightmare</span>
+                <span class="map-tags">Night · 110×110 m · <i class="stars">★★★</i> Nightmare</span>
                 <span class="map-best" data-best="graveyard"></span>
               </span>
             </button>
@@ -197,6 +202,15 @@
             <div><span class="k">ESC</span> Pause</div>
             <div><span class="k">M</span> Mute</div>
           </div>
+          <div id="arsenalBox">
+            <h3 class="arsenal-title">ARSENAL — PROGRESSIVE UNLOCKS</h3>
+            <div class="arsenal-row"><span class="arsenal-name">M9 Pistol</span><span class="unlock-state" id="unlock-pistol">EQUIPPED · LV 1</span></div>
+            <div class="arsenal-row"><span class="arsenal-name">M870 Shotgun</span><span class="unlock-state locked" id="unlock-shotgun">LOCKED · LV 2</span></div>
+            <div class="arsenal-row"><span class="arsenal-name">AR-15 Rifle</span><span class="unlock-state locked" id="unlock-rifle">LOCKED · LV 3</span></div>
+            <div class="xpbar-outer"><div id="xpBar"></div></div>
+            <div id="xpText">LV 1 · 0 XP</div>
+            <div class="panel-note" style="margin:6px 0 0">Earn XP from kills and wave clears. New guns unlock mid-run the moment you level up.</div>
+          </div>
           <ul class="tips">
             <li>Headshots deal <b>3× damage</b>. Brutes soak rounds — flank them.</li>
             <li>Zombies drop <b>ammo (green)</b> and <b>medkits (red)</b>. Pickups expire — move fast.</li>
@@ -243,6 +257,30 @@
         <div id="newRecord" class="hidden">★ NEW RECORD ★</div>
         <button id="btnRetry" class="big-btn">REDEPLOY</button>
         <button id="btnGoMenu" class="big-btn secondary">BACK TO MENU</button>
+      </div>
+    </div>
+
+    <!-- face / outfit crop studio -->
+    <div id="cropStudio" class="overlay hidden">
+      <div class="overlay-card wide crop-card">
+        <h2>CROP STUDIO</h2>
+        <p id="cropQueueLabel">Face 1</p>
+        <div class="crop-modes">
+          <button id="cropModeFace" class="crop-mode-btn active">FACE CROP<br><small>photo wraps the head</small></button>
+          <button id="cropModeOutfit" class="crop-mode-btn">FULL MODEL<br><small>clothes from the photo + face</small></button>
+        </div>
+        <canvas id="cropCanvas" width="520" height="520"></canvas>
+        <div class="crop-hint">Drag the photo to reposition · sliders zoom &amp; pan</div>
+        <div class="setting-row crop-slider"><label>Zoom</label><input type="range" id="cropZoom" min="100" max="300" step="1" value="140" /><span id="cropZoomVal">1.4×</span></div>
+        <div class="setting-row crop-slider"><label>Pan X</label><input type="range" id="cropPanX" min="-160" max="160" step="1" value="0" /><span id="cropPanXVal">0</span></div>
+        <div class="setting-row crop-slider"><label>Pan Y</label><input type="range" id="cropPanY" min="-160" max="160" step="1" value="0" /><span id="cropPanYVal">0</span></div>
+        <div class="crop-previews">
+          <div><canvas id="cropFacePrev" width="96" height="96"></canvas><span>HEAD</span></div>
+          <div><canvas id="cropOutfitPrev" width="96" height="120"></canvas><span>OUTFIT</span></div>
+          <div class="crop-preview-note">Left: face crop that wraps the 3D head.<br/>Right: full-body crop — shirt &amp; pants are sampled from these clothes and printed onto the model.</div>
+        </div>
+        <button id="cropApply" class="big-btn">APPLY TO ZOMBIE</button>
+        <button id="cropCancel" class="big-btn secondary">CANCEL</button>
       </div>
     </div>
 

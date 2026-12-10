@@ -1,6 +1,8 @@
-// Three maps: Dead City (overcast urban), Dustfall Compound (desert military),
-// Hollowcreek Graveyard (foggy night). All geometry is procedural primitives
-// dressed with canvas textures from textures.js.
+// Four maps: Dead City (overcast urban), Dustfall Compound (desert military),
+// Westfield University (autumn campus), Hollowcreek Graveyard (foggy night).
+// All geometry is procedural primitives dressed with canvas textures.
+// Every map is built at 1.0× then scaled by MAP_SCALE in buildMap() so the
+// playable worlds are ~35% larger while layouts/colliders stay consistent.
 import * as THREE from 'three'
 import * as TX from './textures.js'
 
@@ -9,25 +11,25 @@ export const MAPS = {
     id: 'city', name: 'Dead City', sub: 'DOWNTOWN RUINS',
     desc: 'Overcast streets, blown-out towers and wrecks. Tight corners — watch the alleys.',
     difficulty: 2, time: 'Overcast · 15:40', accent: 'linear-gradient(135deg,#3d4650,#6b7680 55%,#20262c)',
-    size: '90 × 90 m',
+    size: '120 × 120 m',
   },
   military: {
     id: 'military', name: 'Dustfall Compound', sub: 'MILITARY OUTPOST',
     desc: 'A desert base at golden hour. Open sight-lines, watchtowers and long-range lanes.',
     difficulty: 1, time: 'Golden hour · 18:05', accent: 'linear-gradient(135deg,#8a5f30,#c9974f 55%,#4a3319)',
-    size: '100 × 100 m',
+    size: '130 × 130 m',
   },
   campus: {
     id: 'campus', name: 'Westfield University', sub: 'UNIVERSITY CAMPUS',
     desc: 'Autumn quad, clock tower and lecture halls. Open lawns funnel the horde — hold the fountain plaza.',
     difficulty: 2, time: 'Autumn afternoon · 16:20', accent: 'linear-gradient(135deg,#5d2f26,#b4662f 55%,#24301e)',
-    size: '90 × 90 m',
+    size: '120 × 120 m',
   },
   graveyard: {
     id: 'graveyard', name: 'Hollowcreek', sub: 'GRAVEYARD',
     desc: 'Fog, dead trees and the old mausoleum. Visibility is poor — bring your flashlight (F).',
     difficulty: 3, time: 'Night · 23:47', accent: 'linear-gradient(135deg,#141a26,#2b3a4a 55%,#05070c)',
-    size: '80 × 80 m',
+    size: '110 × 110 m',
   },
 }
 
@@ -1911,10 +1913,37 @@ function buildCampus(scene) {
   return res
 }
 
+export const MAP_SCALE = 1.35
+
+function scaleMapWorld(res, S) {
+  res.group.scale.setScalar(S)
+  for (const c of res.colliders) {
+    c.minX *= S; c.maxX *= S; c.minZ *= S; c.maxZ *= S
+    if (c.top !== undefined) c.top *= S
+  }
+  for (const p of res.spawnPoints) { p.x *= S; p.z *= S }
+  const bd = res.bounds
+  bd.minX *= S; bd.maxX *= S; bd.minZ *= S; bd.maxZ *= S
+  res.playerSpawn.x *= S; res.playerSpawn.z *= S
+  return res
+}
+
 export function buildMap(scene, id) {
-  scene.traverse((o) => { /* fresh scene expected; caller creates new Scene per run */ })
-  if (id === 'military') return buildMilitary(scene)
-  if (id === 'campus') return buildCampus(scene)
-  if (id === 'graveyard') return buildGraveyard(scene)
-  return buildCity(scene)
+  let res
+  if (id === 'military') res = buildMilitary(scene)
+  else if (id === 'campus') res = buildCampus(scene)
+  else if (id === 'graveyard') res = buildGraveyard(scene)
+  else res = buildCity(scene)
+  scaleMapWorld(res, MAP_SCALE)
+  // widen shadow frustums to cover the enlarged worlds
+  scene.traverse((o) => {
+    if (o.isDirectionalLight && o.shadow && o.shadow.camera) {
+      const cam = o.shadow.camera
+      cam.left *= MAP_SCALE; cam.right *= MAP_SCALE
+      cam.top *= MAP_SCALE; cam.bottom *= MAP_SCALE
+      cam.far *= MAP_SCALE
+      cam.updateProjectionMatrix()
+    }
+  })
+  return res
 }

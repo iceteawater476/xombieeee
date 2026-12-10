@@ -4,7 +4,7 @@ import { flashTexture } from './textures.js'
 
 export const WEAPONS = {
   rifle: {
-    id: 'rifle', name: 'AR-15 · AUTO', slot: 1,
+    id: 'rifle', name: 'AR-15 · AUTO', slot: 1, levelReq: 3,
     damage: 34, headMult: 3.2, rpm: 620, auto: true, pellets: 1,
     magSize: 30, startReserve: 150, maxReserve: 360,
     reloadTime: 1.6, spreadHip: 0.016, spreadAds: 0.0025,
@@ -12,7 +12,7 @@ export const WEAPONS = {
     sfx: 'rifle', pumpDelay: 0,
   },
   shotgun: {
-    id: 'shotgun', name: 'M870 · PUMP', slot: 2,
+    id: 'shotgun', name: 'M870 · PUMP', slot: 2, levelReq: 2,
     damage: 12, headMult: 2.0, rpm: 75, auto: false, pellets: 8,
     magSize: 6, startReserve: 36, maxReserve: 96,
     reloadTime: 2.3, spreadHip: 0.07, spreadAds: 0.045,
@@ -20,7 +20,7 @@ export const WEAPONS = {
     sfx: 'shotgun', pumpDelay: 0.45,
   },
   pistol: {
-    id: 'pistol', name: 'M9 · SIDEARM', slot: 3,
+    id: 'pistol', name: 'M9 · SIDEARM', slot: 3, levelReq: 1,
     damage: 52, headMult: 3.0, rpm: 360, auto: false, pellets: 1,
     magSize: 12, startReserve: 108, maxReserve: 240,
     reloadTime: 1.15, spreadHip: 0.011, spreadAds: 0.002,
@@ -116,6 +116,13 @@ function buildRifle() {
   const sight = box(0.03, 0.032, 0.012, MAT.sightGlass, 0, 0.098, -0.062)
   sight.material = MAT.sightGlass
   g.add(sight)
+  // the actual red dot on the rear lens — centred in the sight picture on ADS
+  const dot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.0038, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff2a18 }),
+  )
+  dot.position.set(0, 0.098, -0.0555)
+  g.add(dot)
   // front sight post + charging handle
   g.add(box(0.008, 0.035, 0.008, MAT.darkMetal, 0, 0.055, -0.42))
   g.add(box(0.05, 0.02, 0.03, MAT.gunmetal, 0, 0.03, 0.13))
@@ -139,8 +146,11 @@ function buildShotgun() {
   pump.position.set(0, -0.012, -0.28)
   g.add(pump)
   g.userData.pump = pump
-  // bead sight
-  g.add(box(0.006, 0.014, 0.006, MAT.brass, 0, 0.048, -0.52))
+  // bead sight (brass ball on the muzzle — aligns to centre on ADS)
+  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), MAT.brass)
+  bead.position.set(0, 0.05, -0.53)
+  bead.castShadow = true
+  g.add(bead)
   // stock (wood) + grip
   const stock = box(0.045, 0.085, 0.24, MAT.wood, 0, -0.02, 0.24)
   stock.rotation.x = 0.14

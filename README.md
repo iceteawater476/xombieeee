@@ -41,15 +41,21 @@ No environment variables or server code are needed — it's a fully static site.
 
 ## Zombie faces — upload them on the website
 
-Faces are **uploadable directly in the game menu** (*02 · Zombie Faces*):
+Faces are **uploadable directly in the game menu** (*02 · Zombie Faces*), and every
+upload goes through the **Crop Studio**:
 
 - Click **▲ Upload** on any slot, the big **Upload Faces** button (1–6 images at
   once — files named `faceN.*` land in slot N automatically), or simply
   **drag & drop** images onto a slot.
-- Any PNG/JPG/photo works: the site centre-crops it to a square 512×512 face,
-  applies it to every zombie immediately, and **saves it on that device**
-  (localStorage), so uploaded faces are still there on the next visit.
-  **Reset** restores the shipped face for that slot.
+- **Face Crop mode** — zoom/pan/drag a square crop (live oval guide + head preview).
+  The photo is warped around a spherical 3D head — blended into skin, ears, hair
+  cap and back-of-head hair — so it wraps the model instead of sitting flat.
+- **Full Model mode** — frame a whole person: the site samples the shirt, pants,
+  skin and hair colours from the photo, prints the photo's own clothes onto the
+  zombie's torso and legs (wrap-around textures), and derives the face crop from
+  the head region. Zombies in that slot wear your outfit.
+- Either way the result applies immediately and is **saved on that device**
+  (localStorage), so it's still there next visit. **Reset** restores the shipped face.
 - Because the deployed site is static, uploads live in the visitor's browser.
   To make an uploaded face appear for *every* player: use **▼ Save faceN.png**
   on the slot, put the downloaded file in **`public/faces/`**, commit & push —
@@ -67,6 +73,10 @@ Faces are **uploadable directly in the game menu** (*02 · Zombie Faces*):
 | **Dustfall Compound** | Desert military base, golden hour | HQ, depots, watchtowers, helipad, open lanes. |
 | **Westfield University** | Autumn campus | Clock tower, library, lecture rotunda, fountain quad, basketball court, falling leaves. |
 | **Hollowcreek** | Night graveyard | Dense fog, dead trees, mausoleum. Flashlight on by default. |
+
+All maps are built large (110–130 m across) with long sight-lines and plenty of
+flanking routes — and the horde spawns at the far gates, so you have ground to trade
+for time.
 
 ## Controls
 
@@ -86,9 +96,17 @@ Faces are **uploadable directly in the game menu** (*02 · Zombie Faces*):
 | `Esc` | Pause |
 
 **Zombies:** Walkers shamble, Runners sprint, Crawlers stay low and fast, Brutes tank
-damage. Headshots deal 3× damage. Zombies drop ammo and medkits. Health regenerates
-after 5 s out of combat. Waves scale in count, speed and toughness — survive as long
-as you can; your best score per map is saved locally.
+damage. They cut toward where you're heading, lunge when they close in, speed up in
+packs, and swipe faster the meaner they get. Headshots deal 3× damage. Zombies drop
+ammo and medkits. Health regenerates after 5 s out of combat. Waves scale in count,
+speed and toughness — survive as long as you can; your best score per map is saved locally.
+
+**Arsenal progression:** you start with the **M9 pistol**. Kills and wave clears earn
+XP (saved between sessions): the **M870 shotgun unlocks at Level 2** and the **AR-15
+rifle at Level 3** — including mid-run, with a level-up banner when it happens. Locked
+weapons show in the HUD slots and are refused with a "LOCKED" message until earned.
+Aim-down-sights shows a working gunsight (red-dot optic on the rifle, bead on the
+shotgun, post on the pistol) centred on your point of aim.
 
 ## Project structure
 

@@ -74,9 +74,11 @@ upload goes through the **Crop Studio**:
 | **Westfield University** | Autumn campus | Clock tower, library, lecture rotunda, fountain quad, basketball court, falling leaves. |
 | **Hollowcreek** | Night graveyard | Dense fog, dead trees, mausoleum. Flashlight on by default. |
 
-All maps are built large (110–130 m across) with long sight-lines and plenty of
+All maps are built large (130–155 m across) with long sight-lines and plenty of
 flanking routes — and the horde spawns at the far gates, so you have ground to trade
-for time.
+for time. Main buildings are **enterable**: hollow interiors with real doorways,
+furnished rooms (library stacks, dorm bunks, ops tables, sarcophagi…), and a light
+that follows you indoors — good for a last stand, if you can hold the door.
 
 ## Controls
 
@@ -97,9 +99,11 @@ for time.
 
 **Zombies:** Walkers shamble, Runners sprint, Crawlers stay low and fast, Brutes tank
 damage. They cut toward where you're heading, lunge when they close in, speed up in
-packs, and swipe faster the meaner they get. Headshots deal 3× damage. Zombies drop
-ammo and medkits. Health regenerates after 5 s out of combat. Waves scale in count,
-speed and toughness — survive as long as you can; your best score per map is saved locally.
+packs, and swipe faster the meaner they get. Halfway through every wave a **mid-wave
+surge** punches through the perimeter and spawns hostiles inside the map around you.
+Headshots deal 3× damage. Zombies drop ammo and medkits (scarcer than they used to be).
+Health regenerates after 6 s out of combat. Waves scale hard in count, speed and
+toughness — survive as long as you can; your best score per map is saved locally.
 
 **Arsenal progression:** you start with the **M9 pistol**. Kills and wave clears earn
 XP (saved between sessions): the **M870 shotgun unlocks at Level 2** and the **AR-15

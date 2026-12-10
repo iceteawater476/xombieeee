@@ -149,6 +149,10 @@ flashlight.position.set(0.27, -0.36, -0.85)
 flashlight.target.position.set(0, -0.05, -14)
 camera.add(flashlight, flashlight.target)
 
+// Interior light: one reusable point light that follows the player and fades
+// up inside enterable buildings (see map interiors).
+const interiorLight = new THREE.PointLight(0xffd9a0, 0, 19, 1.6)
+
 // ------------------------------------------------------------ weapon rig
 const rig = buildWeaponRig()
 rig.rig.visible = false
@@ -178,7 +182,10 @@ function makeParticles(scene) {
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pPos, 3))
   geo.setAttribute('color', new THREE.BufferAttribute(pCol, 3))
-  const mat = new THREE.PointsMaterial({ size: 0.13, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, sizeAttenuation: true })
+  const mat = new THREE.PointsMaterial({
+    size: 0.15, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, sizeAttenuation: true,
+    map: glowTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)'),
+  })
   const pts = new THREE.Points(geo, mat)
   pts.frustumCulled = false
   pts.userData.noShoot = true
@@ -601,8 +608,8 @@ function updatePlayer(dt) {
   P.landDip = Math.max(0, P.landDip - dt * 1.4)
 
   // health regen
-  if (G.elapsed - P.lastHurt > 5 && P.health > 0 && P.health < 100) {
-    P.health = Math.min(100, P.health + dt * 11)
+  if (G.elapsed - P.lastHurt > 6 && P.health > 0 && P.health < 100) {
+    P.health = Math.min(100, P.health + dt * 10)
   }
 
   // camera transform
@@ -632,6 +639,16 @@ function updatePlayer(dt) {
     camera.updateProjectionMatrix()
   }
   $('adsVignette').classList.toggle('on', G.adsAmt > 0.55)
+
+  // interior light follows the player indoors
+  const insideBuilding = (G.mapData.interiors || []).some((zn) => {
+    const dx = P.pos.x - zn.cx, dz = P.pos.z - zn.cz
+    const c = Math.cos(zn.ry || 0), s = Math.sin(zn.ry || 0)
+    const lx = dx * c - dz * s, lz = dx * s + dz * c
+    return Math.abs(lx) < zn.w / 2 && Math.abs(lz) < zn.d / 2
+  })
+  interiorLight.intensity = lerp(interiorLight.intensity, insideBuilding ? 26 : 0, clamp(dt * 8, 0, 1))
+  interiorLight.position.set(P.pos.x, P.feetY + 2.3, P.pos.z)
 
   // weapon rig placement / animation
   updateWeaponRig(dt, hSpeed)
@@ -861,14 +878,21 @@ function onZombieKilled(zombie, part) {
   if (zombie.type === 'brute') {
     spawnPickup('ammo', zombie.group.position)
     spawnPickup('health', zombie.group.position.clone().add(new THREE.Vector3(1.2, 0, 0.6)))
-  } else if (roll < 0.13) spawnPickup('ammo', zombie.group.position)
-  else if (roll < 0.19) spawnPickup('health', zombie.group.position)
+  } else if (roll < 0.10) spawnPickup('ammo', zombie.group.position)
+  else if (roll < 0.15) spawnPickup('health', zombie.group.position)
+  // mid-wave surge: halfway through the wave's kills, the horde punches
+  // through the perimeter and spawns inside the map around the player
+  G.killsThisWave = (G.killsThisWave || 0) + 1
+  if (!G.surgeTriggered && G.waveTotal && G.killsThisWave >= Math.ceil(G.waveTotal / 2)) {
+    G.surgeTriggered = true
+    triggerSurge()
+  }
 }
 
 // ------------------------------------------------------------ waves
 function waveComposition(n) {
-  const total = 8 + n * 5
-  const brutes = n >= 3 ? Math.min(1 + Math.floor((n - 3) / 2), 5) : 0
+  const total = 10 + n * 7
+  const brutes = n >= 3 ? Math.min(1 + Math.floor((n - 3) / 2), 6) : 0
   const q = []
   for (let i = 0; i < total - brutes; i++) {
     const r = Math.random()
@@ -889,10 +913,13 @@ function waveComposition(n) {
 function startWave(n) {
   G.wave = n
   G.spawnQueue = waveComposition(n)
-  G.spawnInterval = clamp(1.5 - n * 0.09, 0.35, 1.5)
+  G.waveTotal = G.spawnQueue.length
+  G.killsThisWave = 0
+  G.surgeTriggered = false
+  G.spawnInterval = clamp(1.1 - n * 0.07, 0.25, 1.1)
   G.spawnTimer = 0.2
   const qualityScale = settings.quality === 'low' ? 0.6 : settings.quality === 'medium' ? 0.8 : 1
-  G.aliveCap = Math.round(Math.min(14 + n * 3, 34) * qualityScale)
+  G.aliveCap = Math.round(Math.min(18 + n * 4, 40) * qualityScale)
   $('waveLabel').textContent = `WAVE ${n}`
   $('intermission').classList.add('hidden')
   showBanner(`WAVE ${n}`, n >= 3 && n % 2 === 1 ? 'BRUTES INBOUND' : 'HOSTILES INBOUND')
@@ -909,12 +936,13 @@ function pickSpawnPoint() {
   return new THREE.Vector3(p.x + (Math.random() - 0.5) * 3, 0, p.z + (Math.random() - 0.5) * 3)
 }
 
-function spawnZombie(type) {
+function spawnZombie(type, posOverride = null) {
   const z = new Zombie(type, true)
-  const hpScale = 1 + (G.wave - 1) * 0.07
+  const hpScale = 1 + Math.max(0, G.wave - 1) * 0.10
   z.maxHp = z.hp = Math.round(z.maxHp * hpScale)
-  z.speed *= Math.min(1 + Math.max(0, G.wave - 1) * 0.03, 1.45)
-  const pos = pickSpawnPoint()
+  z.speed *= Math.min(1 + Math.max(0, G.wave - 1) * 0.045, 1.7)
+  z.dmg = Math.round(z.dmg * Math.min(1 + Math.max(0, G.wave - 1) * 0.04, 1.6))
+  const pos = posOverride || pickSpawnPoint()
   z.group.position.set(pos.x, z.baseY - 1.9, pos.z)
   z.group.rotation.y = Math.atan2(G.player.pos.x - pos.x, G.player.pos.z - pos.z)
   G.scene.add(z.group)
@@ -922,6 +950,40 @@ function spawnZombie(type) {
   burst(new THREE.Vector3(pos.x, 0.3, pos.z), 0x8a7a5c, 12, 1.8, 0.8, -0.8, 1)
   G.zombies.push(z)
   return z
+}
+
+// Mid-map spawn point for surge waves: 15–24 m from the player, inside the
+// perimeter, not inside any collider.
+function pickMidSpawnPoint() {
+  const pp = G.player.pos
+  const bd = G.mapData.bounds
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2
+    const dist = 15 + Math.random() * 9
+    const x = clamp(pp.x + Math.cos(a) * dist, bd.minX + 2, bd.maxX - 2)
+    const z = clamp(pp.z + Math.sin(a) * dist, bd.minZ + 2, bd.maxZ - 2)
+    let blocked = false
+    for (const c of G.mapData.colliders) {
+      if (x > c.minX - 0.9 && x < c.maxX + 0.9 && z > c.minZ - 0.9 && z < c.maxZ + 0.9) { blocked = true; break }
+    }
+    if (!blocked) return new THREE.Vector3(x, 0, z)
+  }
+  return pickSpawnPoint()
+}
+
+function triggerSurge() {
+  const count = clamp(Math.round((G.waveTotal || 10) * 0.3), 3, 10)
+  for (let i = 0; i < count; i++) {
+    const r = Math.random()
+    let type = 'walker'
+    if (G.wave >= 5 && r > 0.93) type = 'brute'
+    else if (G.wave >= 4 && r < 0.15) type = 'crawler'
+    else if (G.wave >= 2 && r < 0.5) type = 'runner'
+    spawnZombie(type, pickMidSpawnPoint())
+  }
+  showBanner('MID-WAVE SURGE', `${count} HOSTILES INSIDE THE PERIMETER`)
+  sfx.waveHorn()
+  toast('THEY\'RE BEHIND YOU — CHECK YOUR SIX')
 }
 
 function aliveZombieCount() {
@@ -943,7 +1005,7 @@ function updateWaves(dt) {
     G.waveCleared = G.wave
     showBanner('WAVE CLEARED', `+${bonus} BONUS · REARM AND RELOAD`)
     sfx.pickup()
-    G.intermission = 6
+    G.intermission = 4
     $('intermission').classList.remove('hidden')
     return
   }
@@ -958,7 +1020,7 @@ function updateWaves(dt) {
 
 function updateZombies(dt) {
   // Zombies cut the corner: they target where the player is heading.
-  const pp = G.player.pos.clone().addScaledVector(G.player.vel, 0.35)
+  const pp = G.player.pos.clone().addScaledVector(G.player.vel, 0.45)
   pp.y = 0
   for (let i = G.zombies.length - 1; i >= 0; i--) {
     const z = G.zombies[i]
@@ -1209,6 +1271,8 @@ function startRun(mapId) {
   particlePoints = makeParticles(G.scene)
   for (let i = 0; i < PMAX; i++) { pLife[i] = 0; pPos[i * 3 + 1] = -100 }
   makeTracers(G.scene)
+  G.scene.add(interiorLight)
+  interiorLight.intensity = 0
 
   if (camera.parent !== G.scene) G.scene.add(camera)
   rig.rig.visible = true
@@ -1958,6 +2022,7 @@ window.__deadfall = {
   setAds: (v) => { adsHeld = !!v }, setFiring: (v) => { firing = !!v },
   assignFaceFiles, openStudioForFiles, restoreShippedFace, customFaceCanvases,
   getStudio: () => studio, awardXP, isUnlocked, startWave, progress, getSlotOutfit,
+  interiorLight, triggerSurge,
 }
 
 applyQuality()

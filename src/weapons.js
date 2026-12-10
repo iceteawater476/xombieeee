@@ -6,7 +6,7 @@ export const WEAPONS = {
   rifle: {
     id: 'rifle', name: 'AR-15 · AUTO', slot: 1, levelReq: 3,
     damage: 34, headMult: 3.2, rpm: 620, auto: true, pellets: 1,
-    magSize: 30, startReserve: 150, maxReserve: 360,
+    magSize: 30, startReserve: 120, maxReserve: 360,
     reloadTime: 1.6, spreadHip: 0.016, spreadAds: 0.0025,
     recoil: 0.011, kick: 0.045, range: 220, adsFov: 52,
     sfx: 'rifle', pumpDelay: 0,
@@ -14,7 +14,7 @@ export const WEAPONS = {
   shotgun: {
     id: 'shotgun', name: 'M870 · PUMP', slot: 2, levelReq: 2,
     damage: 12, headMult: 2.0, rpm: 75, auto: false, pellets: 8,
-    magSize: 6, startReserve: 36, maxReserve: 96,
+    magSize: 6, startReserve: 30, maxReserve: 96,
     reloadTime: 2.3, spreadHip: 0.07, spreadAds: 0.045,
     recoil: 0.055, kick: 0.11, range: 70, adsFov: 58,
     sfx: 'shotgun', pumpDelay: 0.45,
@@ -22,7 +22,7 @@ export const WEAPONS = {
   pistol: {
     id: 'pistol', name: 'M9 · SIDEARM', slot: 3, levelReq: 1,
     damage: 52, headMult: 3.0, rpm: 360, auto: false, pellets: 1,
-    magSize: 12, startReserve: 108, maxReserve: 240,
+    magSize: 12, startReserve: 84, maxReserve: 240,
     reloadTime: 1.15, spreadHip: 0.011, spreadAds: 0.002,
     recoil: 0.02, kick: 0.06, range: 160, adsFov: 48,
     sfx: 'pistol', pumpDelay: 0,

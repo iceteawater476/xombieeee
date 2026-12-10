@@ -2,7 +2,8 @@
 // Westfield University (autumn campus), Hollowcreek Graveyard (foggy night).
 // All geometry is procedural primitives dressed with canvas textures.
 // Every map is built at 1.0× then scaled by MAP_SCALE in buildMap() so the
-// playable worlds are ~35% larger while layouts/colliders stay consistent.
+// playable worlds are ~55% larger while layouts/colliders stay consistent.
+// Main buildings are hollow and enterable (see hollowWalls).
 import * as THREE from 'three'
 import * as TX from './textures.js'
 
@@ -11,25 +12,25 @@ export const MAPS = {
     id: 'city', name: 'Dead City', sub: 'DOWNTOWN RUINS',
     desc: 'Overcast streets, blown-out towers and wrecks. Tight corners — watch the alleys.',
     difficulty: 2, time: 'Overcast · 15:40', accent: 'linear-gradient(135deg,#3d4650,#6b7680 55%,#20262c)',
-    size: '120 × 120 m',
+    size: '135 × 135 m',
   },
   military: {
     id: 'military', name: 'Dustfall Compound', sub: 'MILITARY OUTPOST',
     desc: 'A desert base at golden hour. Open sight-lines, watchtowers and long-range lanes.',
     difficulty: 1, time: 'Golden hour · 18:05', accent: 'linear-gradient(135deg,#8a5f30,#c9974f 55%,#4a3319)',
-    size: '130 × 130 m',
+    size: '155 × 155 m',
   },
   campus: {
     id: 'campus', name: 'Westfield University', sub: 'UNIVERSITY CAMPUS',
     desc: 'Autumn quad, clock tower and lecture halls. Open lawns funnel the horde — hold the fountain plaza.',
     difficulty: 2, time: 'Autumn afternoon · 16:20', accent: 'linear-gradient(135deg,#5d2f26,#b4662f 55%,#24301e)',
-    size: '120 × 120 m',
+    size: '145 × 145 m',
   },
   graveyard: {
     id: 'graveyard', name: 'Hollowcreek', sub: 'GRAVEYARD',
     desc: 'Fog, dead trees and the old mausoleum. Visibility is poor — bring your flashlight (F).',
     difficulty: 3, time: 'Night · 23:47', accent: 'linear-gradient(135deg,#141a26,#2b3a4a 55%,#05070c)',
-    size: '110 × 110 m',
+    size: '130 × 130 m',
   },
 }
 
@@ -65,6 +66,7 @@ class Builder {
     this.colliders = []
     this.spawnPoints = []
     this.extras = []
+    this.interiors = []
     this.rnd = mulberry(def.seed || 1)
     scene.add(this.group)
   }
@@ -75,10 +77,13 @@ class Builder {
     return obj
   }
   collider(cx, cz, w, d, top = 3, ry = 0) {
-    const swap = Math.abs(Math.sin(ry)) > 0.7
+    // axis-aligned bounding box of the rotated rectangle (exact for 0/90°,
+    // conservative for diagonal placements like rotated buildings/props)
+    const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry))
+    const ew = w * c + d * s, ed = w * s + d * c
     this.colliders.push({
-      minX: cx - (swap ? d : w) / 2, maxX: cx + (swap ? d : w) / 2,
-      minZ: cz - (swap ? w : d) / 2, maxZ: cz + (swap ? w : d) / 2,
+      minX: cx - ew / 2, maxX: cx + ew / 2,
+      minZ: cz - ed / 2, maxZ: cz + ed / 2,
       top,
     })
   }
@@ -110,11 +115,68 @@ class Builder {
     return {
       group: this.group,
       colliders: this.colliders,
+      interiors: this.interiors,
       spawnPoints: this.spawnPoints.map((p) => new THREE.Vector3(p[0], 0, p[1])),
       shootables,
       update: (dt, t, playerPos) => { for (const f of this.extras) f(dt, t, playerPos) },
     }
   }
+}
+
+// Local (building-space) -> world XZ for a building at (cx,cz) rotated ry.
+function localToWorld(cx, cz, lx, lz, ry) {
+  const c = Math.cos(ry), s = Math.sin(ry)
+  return [cx + lx * c + lz * s, cz - lx * s + lz * c]
+}
+function worldCollider(b, cx, cz, lx, lz, lw, ld, top, ry) {
+  const [wx, wz] = localToWorld(cx, cz, lx, lz, ry)
+  b.collider(wx, wz, lw, ld, top, ry)
+}
+
+// Hollow building shell: four walls (front wall built from segments around
+// real door openings, with lintels above them), a floor, per-segment
+// colliders, and an interior zone (used for the interior light in main.js).
+// Returns a group at the building transform — add roof/windows/props as
+// children in local coordinates (front wall is +Z).
+function hollowWalls(b, { cx, cz, ry = 0, w, d, h, ext, int: intMat, floorMat, capMat, doors = [] }) {
+  const g = new THREE.Group()
+  const t = 0.3
+  const cap = capMat || new THREE.MeshStandardMaterial({ color: 0x55534f, roughness: 1 })
+  const interior = intMat || new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.95 })
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), floorMat || interior)
+  floor.position.y = 0.06; floor.receiveShadow = true
+  g.add(floor)
+  const frontMats = [interior, interior, cap, interior, ext, interior]
+  const backMats = [interior, interior, cap, interior, interior, ext]
+  const leftMats = [interior, ext, cap, interior, interior, interior]
+  const rightMats = [ext, interior, cap, interior, interior, interior]
+  const seg = (lx, lz, len, dep, y0, y1, mats, collide = true) => {
+    if (len <= 0.01 || y1 - y0 <= 0.01) return
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, y1 - y0, dep), mats)
+    m.position.set(lx, (y0 + y1) / 2, lz)
+    m.castShadow = true; m.receiveShadow = true
+    g.add(m)
+    if (collide) worldCollider(b, cx, cz, lx, lz, len, dep, y1, ry)
+  }
+  // front wall (+Z) with door openings
+  const frontZ = d / 2 - t / 2
+  const sorted = [...doors].sort((a, b2) => a.offset - b2.offset)
+  let cursor = -w / 2
+  for (const door of sorted) {
+    const dw = door.width || 1.8, dh = door.height || 2.6, doff = door.offset || 0
+    const dStart = doff - dw / 2, dEnd = doff + dw / 2
+    if (dStart > cursor) seg((cursor + dStart) / 2, frontZ, dStart - cursor, t, 0, h, frontMats)
+    seg(doff, frontZ, dw, t, dh, h, frontMats, false) // lintel above the door
+    cursor = Math.max(cursor, dEnd)
+  }
+  if (cursor < w / 2) seg((cursor + w / 2) / 2, frontZ, w / 2 - cursor, t, 0, h, frontMats)
+  // back + side walls
+  seg(0, -d / 2 + t / 2, w, t, 0, h, backMats)
+  seg(-w / 2 + t / 2, 0, t, d - 2 * t, 0, h, leftMats)
+  seg(w / 2 - t / 2, 0, t, d - 2 * t, 0, h, rightMats)
+  b.add(g, cx, 0, cz, ry)
+  b.interiors.push({ cx, cz, w, d, ry, top: h })
+  return g
 }
 
 function clouds(b, y, count, color, opacity, w = 160) {
@@ -217,33 +279,58 @@ function buildCity(scene) {
     ['NOODLES', 'OPEN LATE'], ['LIQUOR', ''], ['PAWN', 'CASH FOR GOLD'],
     ['MOTEL', 'COLOR TV'], ['DELI', 'EST. 1962'], ['BAR', 'THE CINDER']]
   let signIdx = 0
+  const plasterMat = new THREE.MeshStandardMaterial({ map: TX.concreteTexture(2, 1, '#97938a', 55), roughness: 0.95 })
+  const crateInMat = new THREE.MeshStandardMaterial({ color: 0x6e5133, roughness: 0.9 })
+  const crateGreenIn = new THREE.MeshStandardMaterial({ color: 0x4c5540, roughness: 0.8, metalness: 0.3 })
+  const deskMatIn = new THREE.MeshStandardMaterial({ color: 0x5a4a38, roughness: 0.9 })
+  const barrelInMat = new THREE.MeshStandardMaterial({ color: 0x5d6a72, roughness: 0.65, metalness: 0.5 })
   function building(x, z, w, d, h, ry = 0) {
     const f = facades[(b.rnd() * facades.length) | 0]
-    const mats = [f, f, roofMat, roofMat, f, f]
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats)
-    m.castShadow = true; m.receiveShadow = true
-    b.add(m, x, h / 2, z, ry)
-    b.collider(x, z, w, d, h, ry)
+    const doorX = w * 0.22
+    const g = hollowWalls(b, {
+      cx: x, cz: z, ry, w, d, h, ext: f, int: plasterMat,
+      doors: [{ offset: doorX, width: 1.9, height: 2.7 }],
+    })
+    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.25, d + 0.4), roofMat)
+    roofSlab.position.y = h + 0.12
+    roofSlab.castShadow = true; roofSlab.receiveShadow = true
+    g.add(roofSlab)
     // rooftop clutter
     if (b.rnd() > 0.45) {
       const tank = b.cyl(0.9, 0.9, 1.6, new THREE.MeshStandardMaterial({ color: 0x6a5a44, roughness: 0.9 }), x + (b.rnd() - 0.5) * w * 0.4, h + 0.8, z + (b.rnd() - 0.5) * d * 0.4)
       tank.rotation.y = ry
     }
     if (b.rnd() > 0.6) b.box(w * 0.22, 1.1, d * 0.22, roofMat, x + w * 0.2, h + 0.55, z - d * 0.18, ry)
-    // ground-floor signs on the street-facing side (+Z local)
+    // ground-floor sign above the real doorway (+Z local front wall)
     if (b.rnd() > 0.35) {
       const [txt, sub] = signData[signIdx++ % signData.length]
       const sm = new THREE.MeshStandardMaterial({ map: TX.signTexture(txt, sub), roughness: 0.8 })
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w * 0.72, 7), Math.min(w * 0.72, 7) * 0.31), sm)
-      sign.position.set(0, -h / 2 + 3.1, d / 2 + 0.06)
-      m.add(sign)
+      sign.position.set(doorX, 4.35, d / 2 + 0.06)
+      g.add(sign)
     }
-    // dark doorway
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.6),
-      new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.9 }))
-    door.position.set(w * 0.22, -h / 2 + 1.3, d / 2 + 0.04)
-    m.add(door)
-    return m
+    // interior furniture (children of the hollow shell group)
+    const addProp = (mesh, lx, lz, lry, cw, cd, ctop) => {
+      mesh.castShadow = true; mesh.receiveShadow = true
+      g.add(mesh)
+      if (cw) worldCollider(b, x, z, lx, lz, cw, cd, ctop, ry)
+    }
+    const crate1 = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 1.05), crateInMat)
+    crate1.position.set(-w / 2 + 1.15, 0.53, -d / 2 + 1.15); crate1.rotation.y = 0.2
+    addProp(crate1, -w / 2 + 1.15, -d / 2 + 1.15, 0, 1.2, 1.2, 2.1)
+    const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), crateGreenIn)
+    crate2.position.set(-w / 2 + 1.1, 1.55, -d / 2 + 1.25); crate2.rotation.y = 0.55
+    addProp(crate2, 0, 0, 0, 0, 0, 0)
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.75, 0.9), deskMatIn)
+    desk.position.set(w / 2 - 1.7, 0.38, -d / 2 + 1.5); desk.rotation.y = -0.15
+    addProp(desk, w / 2 - 1.7, -d / 2 + 1.5, 0, 2.0, 1.0, 0.8)
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.92, 12), barrelInMat)
+    barrel.position.set(-w / 2 + 1.2, 0.46, d / 2 - 1.2)
+    addProp(barrel, -w / 2 + 1.2, d / 2 - 1.2, 0, 0.75, 0.75, 0.95)
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.9, 0.45), deskMatIn)
+    shelf.position.set(w / 2 - 0.45, 0.95, 0.5); shelf.rotation.y = Math.PI / 2
+    addProp(shelf, w / 2 - 0.45, 0.5, 0, 0.6, 2.5, 1.9)
+    return g
   }
   // quadrant blocks (leaving roads + alleys clear)
   const blocks = [
@@ -484,9 +571,11 @@ function buildMilitary(scene) {
   function hq(x, z, ry) {
     const g = new THREE.Group()
     const wallMat = [concMat, concMat, roofMat, roofMat, concMat, concMat]
-    const main = new THREE.Mesh(new THREE.BoxGeometry(26, 8, 11), wallMat)
-    main.position.y = 4; main.castShadow = true; main.receiveShadow = true
-    g.add(main)
+    // enterable ground floor: hollow shell with a real doorway at x=4
+    hollowWalls(b, {
+      cx: x, cz: z, ry, w: 26, d: 11, h: 8, ext: concMat, int: concDark,
+      doors: [{ offset: 4, width: 2.4, height: 3.2 }],
+    })
     const upper = new THREE.Mesh(new THREE.BoxGeometry(15, 3.2, 8), wallMat)
     upper.position.set(-3, 9.6, 0); upper.castShadow = true
     g.add(upper)
@@ -495,9 +584,35 @@ function buildMilitary(scene) {
     g.add(roofSlab)
     windowRow(g, 26, 5.4, 6, 5.53)
     windowRow(g, 26, 2.4, 6, 5.53)
-    // entrance + steps + sign
-    const door = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.2, 0.25), concDark)
-    door.position.set(4, 1.6, 5.6); g.add(door)
+    // interior: ops map table, desk rows, crates, shelving along the back wall
+    {
+      const deskMat = new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 0.9 })
+      const mapTopMat = new THREE.MeshStandardMaterial({ color: 0xcbbd97, roughness: 0.85, emissive: 0x8a7a52, emissiveIntensity: 0.25 })
+      const table = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.95, 2.2), deskMat)
+      table.position.set(-2, 0.48, -0.5); table.castShadow = true
+      g.add(table)
+      const mapTop = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.07, 1.9), mapTopMat)
+      mapTop.position.set(-2, 0.99, -0.5); mapTop.rotation.y = 0.06
+      g.add(mapTop)
+      worldCollider(b, x, z, -2, -0.5, 4.3, 2.3, 1.0, ry)
+      for (const dx of [-9.5, -5.5, 6.5, 10]) {
+        const desk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.78, 1.0), deskMat)
+        desk.position.set(dx, 0.39, 2.6); desk.castShadow = true
+        g.add(desk)
+        worldCollider(b, x, z, dx, 2.6, 2.3, 1.1, 0.8, ry)
+      }
+      for (const [sx, sz] of [[-11.5, -4.2], [11.5, -4.2], [11.5, 3.8]]) {
+        const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 1.3), deskMat)
+        crate.position.set(sx, 0.65, sz); crate.rotation.y = 0.3; crate.castShadow = true
+        g.add(crate)
+        worldCollider(b, x, z, sx, sz, 1.45, 1.45, 1.3, ry)
+      }
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(9, 2.2, 0.55), deskMat)
+      shelf.position.set(2, 1.1, -4.9); shelf.castShadow = true
+      g.add(shelf)
+      worldCollider(b, x, z, 2, -4.9, 9.1, 0.7, 2.2, ry)
+    }
+    // entrance steps + sign (doorway is the real opening in the shell)
     for (let i = 0; i < 3; i++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(4.4 - i * 0.7, 0.22, 0.8), concMat)
       step.position.set(4, 0.11 + i * 0.22, 7.3 - i * 0.5)
@@ -514,17 +629,16 @@ function buildMilitary(scene) {
       new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.6, metalness: 0.4, side: THREE.DoubleSide }))
     dish.position.set(5, 9.2, -2); dish.rotation.x = Math.PI * 0.8; g.add(dish)
     b.add(g, x, 0, z, ry)
-    b.collider(x, z, 26, 11, 8, ry)
-    if (Math.abs(Math.sin(ry)) > 0.7) { /* collider() already swaps */ }
     // steps collider approx
     b.collider(x + Math.sin(ry) * 8, z + Math.cos(ry) * 8, 4.6, 3, 0.7, ry)
   }
 
   function warehouse(x, z, ry, mat) {
     const g = new THREE.Group()
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(20, 6.5, 12), [mat, mat, mat, mat, mat, mat])
-    walls.position.y = 3.25; walls.castShadow = true; walls.receiveShadow = true
-    g.add(walls)
+    hollowWalls(b, {
+      cx: x, cz: z, ry, w: 20, d: 12, h: 6.5, ext: mat, int: concDark,
+      doors: [{ offset: -4, width: 6, height: 4.6 }],
+    })
     // gabled roof: two slabs
     for (const s of [-1, 1]) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(20.8, 0.18, 7.2), corrRust)
@@ -534,19 +648,42 @@ function buildMilitary(scene) {
     }
     const bigDoor = new THREE.Mesh(new THREE.BoxGeometry(6, 4.6, 0.18),
       new THREE.MeshStandardMaterial({ map: TX.corrugatedTexture(2, 1, '#5f6a66', 63), roughness: 0.8, metalness: 0.4 }))
-    bigDoor.position.set(-4, 2.3, 6.05); g.add(bigDoor)
+    bigDoor.position.set(2.2, 2.3, 6.18); bigDoor.castShadow = true; g.add(bigDoor) // slid open
+    // interior stores: crate stacks, barrels, long shelf
+    {
+      const woodIn = new THREE.MeshStandardMaterial({ map: TX.woodTexture(1, 1, 66), roughness: 0.9 })
+      const oliveIn = new THREE.MeshStandardMaterial({ color: 0x555e44, roughness: 0.85, metalness: 0.3 })
+      const barrelIn = new THREE.MeshStandardMaterial({ color: 0x74583a, roughness: 0.7, metalness: 0.5 })
+      const addCrate = (lx, lz, top) => {
+        const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, top, 1.3), top > 1.4 ? woodIn : oliveIn)
+        crate.position.set(lx, top / 2, lz); crate.rotation.y = (b.rnd() - 0.5) * 0.3; crate.castShadow = true
+        g.add(crate)
+        worldCollider(b, x, z, lx, lz, 1.45, 1.45, top, ry)
+      }
+      addCrate(-7.5, -3.5, 2.6); addCrate(-7.5, -1.8, 1.3); addCrate(5.5, 2.5, 1.3); addCrate(7.2, 2.2, 2.6); addCrate(2, -4.2, 1.3)
+      for (const [bx, bz] of [[8.2, -3.5], [7.4, -4.3], [8.3, -2.4]]) {
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.95, 12), barrelIn)
+        barrel.position.set(bx, 0.48, bz); barrel.castShadow = true
+        g.add(barrel)
+        worldCollider(b, x, z, bx, bz, 0.8, 0.8, 0.95, ry)
+      }
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(10, 2.4, 0.6), woodIn)
+      shelf.position.set(-2, 1.2, -5.2); shelf.castShadow = true
+      g.add(shelf)
+      worldCollider(b, x, z, -2, -5.2, 10.1, 0.75, 2.4, ry)
+    }
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(7, 1.3),
       new THREE.MeshStandardMaterial({ map: TX.signTexture('DEPOT 07', 'AMMUNITION', '#4a4238', '#e8d9a8', 9), roughness: 0.85 }))
     sign.position.set(3.5, 5.4, 6.06); g.add(sign)
     b.add(g, x, 0, z, ry)
-    b.collider(x, z, 20, 12, 6.5, ry)
   }
 
   function barracks(x, z, ry) {
     const g = new THREE.Group()
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(15, 4.2, 7), [brickMat, brickMat, roofMat, roofMat, brickMat, brickMat])
-    walls.position.y = 2.1; walls.castShadow = true; walls.receiveShadow = true
-    g.add(walls)
+    hollowWalls(b, {
+      cx: x, cz: z, ry, w: 15, d: 7, h: 4.2, ext: brickMat, int: concDark,
+      doors: [{ offset: -5, width: 1.5, height: 2.6 }],
+    })
     for (const s of [-1, 1]) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.16, 4.6), corrRust)
       slab.position.set(0, 4.95, s * 1.85); slab.rotation.x = s * 0.46
@@ -554,10 +691,38 @@ function buildMilitary(scene) {
       g.add(slab)
     }
     windowRow(g, 15, 2.6, 5, 3.53)
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.5, 0.15), concDark)
-    door.position.set(-5, 1.25, 3.55); g.add(door)
+    // interior: bunk beds along the back wall + lockers by the door
+    {
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a4d4a, roughness: 0.6, metalness: 0.5 })
+      const mattressMat = new THREE.MeshStandardMaterial({ color: 0x8a8474, roughness: 0.95 })
+      const blanketMat = new THREE.MeshStandardMaterial({ color: 0x5a6248, roughness: 0.95 })
+      for (const bx of [-5.5, -1.5, 2.5, 6]) {
+        const bunk = new THREE.Group()
+        for (const level of [0.42, 1.32]) {
+          const slab = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 0.92), frameMat)
+          slab.position.y = level; bunk.add(slab)
+          const mat2 = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.16, 0.84), mattressMat)
+          mat2.position.y = level + 0.12; bunk.add(mat2)
+          const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 0.86), blanketMat)
+          blanket.position.set(0.3, level + 0.22, 0); bunk.add(blanket)
+        }
+        for (const [px, pz] of [[-0.95, -0.4], [0.95, -0.4], [-0.95, 0.4], [0.95, 0.4]]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.75, 0.08), frameMat)
+          post.position.set(px, 0.87, pz); bunk.add(post)
+        }
+        bunk.position.set(bx, 0, -2.55)
+        bunk.traverse((o) => { if (o.isMesh) o.castShadow = true })
+        g.add(bunk)
+        worldCollider(b, x, z, bx, -2.55, 2.15, 1.05, 1.75, ry)
+      }
+      for (let i = 0; i < 3; i++) {
+        const locker = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.9, 0.5), frameMat)
+        locker.position.set(-6.8, 0.95, 1.6 + i * 0.75); locker.castShadow = true
+        g.add(locker)
+      }
+      worldCollider(b, x, z, -6.8, 2.35, 0.8, 2.4, 1.9, ry)
+    }
     b.add(g, x, 0, z, ry)
-    b.collider(x, z, 15, 7, 4.2, ry)
   }
 
   function watchtower(x, z) {
@@ -875,12 +1040,15 @@ function buildGraveyard(scene) {
     b.add(g, x, 0, z, ry)
     if (h > 0.95) b.collider(x, z, w + 0.25, 0.5, h, ry)
   }
+  const cryptIntMat = new THREE.MeshStandardMaterial({ map: TX.stoneTexture(2, 1, 203), color: 0x8a8a86, roughness: 1 })
   function crypt(x, z, ry, big = false) {
     const g = new THREE.Group()
     const w = big ? 11 : 6.5, d = big ? 8 : 5, h = big ? 5.2 : 3.6
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat)
-    body.position.y = h / 2; body.castShadow = true; body.receiveShadow = true
-    g.add(body)
+    const doorW = 1.5 * (big ? 1.4 : 1)
+    hollowWalls(b, {
+      cx: x, cz: z, ry, w, d, h, ext: stoneMat, int: cryptIntMat, floorMat: stoneDark,
+      doors: [{ offset: 0, width: doorW, height: h * 0.62 }],
+    })
     // pitched stone roof
     for (const s of [-1, 1]) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, 0.22, d * 0.62), stoneDark)
@@ -889,11 +1057,53 @@ function buildGraveyard(scene) {
       slab.castShadow = true
       g.add(slab)
     }
-    // portico columns + dark doorway
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.5 * (big ? 1.4 : 1), h * 0.62),
-      new THREE.MeshStandardMaterial({ color: 0x05060a, roughness: 1 }))
-    door.position.set(0, h * 0.31, d / 2 + 0.03)
-    g.add(door)
+    // portico columns framing the real doorway opening
+    // interior: sarcophagi (+ candles in the big mausoleum)
+    {
+      const sarcMatLocal = stoneDark
+      const sarcXs = big ? [-3.2, 0, 3.2] : [-1.4, 1.4]
+      for (const sx of sarcXs) {
+        const sarc = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.8, 2.4), sarcMatLocal)
+        sarc.position.set(sx, 0.4, -d / 2 + 1.9); sarc.castShadow = true; sarc.receiveShadow = true
+        g.add(sarc)
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.18, 2.55), stoneMat)
+        lid.position.set(sx, 0.89, -d / 2 + 1.9); lid.castShadow = true
+        g.add(lid)
+        worldCollider(b, x, z, sx, -d / 2 + 1.9, 1.45, 2.7, 0.95, ry)
+        if (big && sx === 0) {
+          const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.9), stoneDark)
+          crossV.position.set(0, 1.02, -d / 2 + 1.9); g.add(crossV)
+          const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.14), stoneDark)
+          crossH.position.set(0, 1.02, -d / 2 + 1.9); g.add(crossH)
+        }
+      }
+      if (big) {
+        const candleMat = new THREE.MeshStandardMaterial({ color: 0xe8e0cc, roughness: 0.6 })
+        const flameMat = new THREE.MeshStandardMaterial({ color: 0xffb84a, emissive: 0xff9a2a, emissiveIntensity: 2.2 })
+        for (let i = 0; i < 7; i++) {
+          const cx2 = -4.4 + i * 1.45 + (b.rnd() - 0.5) * 0.4
+          const cz2 = -d / 2 + 3.6 + (b.rnd() - 0.5) * 0.5
+          const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.32, 8), candleMat)
+          candle.position.set(cx2, 0.16, cz2)
+          g.add(candle)
+          const flame = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), flameMat)
+          flame.scale.set(0.7, 1.5, 0.7)
+          flame.position.set(cx2, 0.42, cz2)
+          g.add(flame)
+        }
+        // altar slab at the back
+        const altar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.0, 1.0), stoneDark)
+        altar.position.set(0, 0.5, -d / 2 + 0.75); altar.castShadow = true
+        g.add(altar)
+        worldCollider(b, x, z, 0, -d / 2 + 0.75, 3.5, 1.1, 1.0, ry)
+      } else {
+        const rubble = new THREE.Mesh(new THREE.ConeGeometry(0.9, 0.55, 8),
+          new THREE.MeshStandardMaterial({ color: 0x4a4a44, roughness: 1, flatShading: true }))
+        rubble.position.set(1.8, 0.28, 0.8); rubble.castShadow = true
+        g.add(rubble)
+        worldCollider(b, x, z, 1.8, 0.8, 1.6, 1.6, 0.6, ry)
+      }
+    }
     const ped = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, 0.5, 0.4), stoneDark)
     ped.position.set(0, h * 0.8, d / 2 + 0.55)
     g.add(ped)
@@ -921,7 +1131,6 @@ function buildGraveyard(scene) {
       }
     }
     b.add(g, x, 0, z, ry)
-    b.collider(x, z, w + 1.2, d + 1.2, h, ry)
   }
 
   crypt(0, -30, 0, true)          // mausoleum at north end of path
@@ -1162,13 +1371,104 @@ function buildCampus(scene) {
       parent.add(st)
     }
   }
-  // Academic hall: brick body + gabled/flat roof + windows + optional portico.
-  function hall({ x, z, ry, w, d, h, facade, roof = slateMat, roofH = 2.2, flat = false, signText = '', signSub = '', cols = 0 }) {
+  const plasterCampus = new THREE.MeshStandardMaterial({ map: TX.concreteTexture(2, 1, '#9a948a', 403), roughness: 0.95 })
+  // Interior furnishing per building type (children of the hall group, local coords)
+  function furnishHall(g, type, w, d, x, z, ry) {
+    const darkWood = woodDark
+    const chairMat = new THREE.MeshStandardMaterial({ color: 0x3a3f42, roughness: 0.7 })
+    const addBox = (bw, bh, bd, mat, lx, ly, lz, lry = 0, coll = null) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat)
+      m.position.set(lx, ly, lz); m.rotation.y = lry
+      m.castShadow = true; m.receiveShadow = true
+      g.add(m)
+      if (coll) worldCollider(b, x, z, lx, lz, coll[0], coll[1], coll[2], ry)
+      return m
+    }
+    if (type === 'library') {
+      const bookMats = [0x7a2a20, 0x2a4a7a, 0x3e6b34, 0x8a6a2a, 0x5a2a5a].map((c) =>
+        new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }))
+      for (const sx of [-w / 4, 0, w / 4]) {
+        addBox(3.2, 2.3, 0.55, darkWood, sx, 1.15, -d / 2 + 1.1, 0, [3.3, 0.7, 2.3])
+        for (const by of [0.75, 1.45]) {
+          for (let bi = 0; bi < 6; bi++) {
+            addBox(0.34, 0.52, 0.34, bookMats[(bi + (sx > 0 ? 2 : 0)) % bookMats.length], sx - 1.25 + bi * 0.5, by, -d / 2 + 1.42)
+          }
+        }
+      }
+      for (const tx of [-w / 5, w / 5]) {
+        addBox(3.4, 0.78, 1.1, darkWood, tx, 0.39, 0.8, 0, [3.5, 1.2, 0.8])
+        addBox(3.4, 0.45, 0.4, chairMat, tx, 0.23, 1.75, 0, null)
+        addBox(3.4, 0.45, 0.4, chairMat, tx, 0.23, -0.15, 0, null)
+      }
+    } else if (type === 'lab') {
+      const benchMat = new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 0.5 })
+      const cabMat = new THREE.MeshStandardMaterial({ color: 0x6a7076, roughness: 0.6, metalness: 0.4 })
+      for (const bx of [-w / 4, w / 4]) {
+        addBox(4.2, 0.88, 1.1, benchMat, bx, 0.44, -d / 2 + 2.0, 0, [4.3, 1.2, 0.9])
+        addBox(4.2, 0.1, 1.16, cabMat, bx, 0.93, -d / 2 + 2.0, 0, null)
+      }
+      addBox(8, 2.0, 0.5, cabMat, 0, 1.0, -d / 2 + 0.7, 0, [8.1, 0.65, 2.0])
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 1.6),
+        new THREE.MeshStandardMaterial({ color: 0xe8ead8, emissive: 0x9aa088, emissiveIntensity: 0.35, roughness: 0.6 }))
+      board.position.set(0, 2.0, -d / 2 + 1.02)
+      g.add(board)
+      addBox(3.6, 0.85, 1.0, benchMat, 0, 0.43, 1.8, 0, [3.7, 1.1, 0.85])
+    } else if (type === 'dorm') {
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a4d4a, roughness: 0.6, metalness: 0.5 })
+      const mattressMat = new THREE.MeshStandardMaterial({ color: 0x9a9280, roughness: 0.95 })
+      const blanketMat = new THREE.MeshStandardMaterial({ color: 0x7a3a32, roughness: 0.95 })
+      const nBunks = Math.max(2, Math.floor(w / 6))
+      for (let i = 0; i < nBunks; i++) {
+        const bx = nBunks === 1 ? 0 : -w / 2 + 3 + i * ((w - 6) / (nBunks - 1))
+        for (const level of [0.42, 1.3]) {
+          addBox(2.0, 0.09, 0.92, frameMat, bx, level, -d / 2 + 1.15)
+          addBox(1.92, 0.16, 0.84, mattressMat, bx, level + 0.12, -d / 2 + 1.15)
+          addBox(1.25, 0.07, 0.86, blanketMat, bx + 0.3, level + 0.22, -d / 2 + 1.15)
+        }
+        for (const [px, pz] of [[-0.95, -0.4], [0.95, -0.4], [-0.95, 0.4], [0.95, 0.4]]) {
+          addBox(0.08, 1.7, 0.08, frameMat, bx + px, 0.85, -d / 2 + 1.15 + pz)
+        }
+        worldCollider(b, x, z, bx, -d / 2 + 1.15, 2.15, 1.05, 1.7, ry)
+      }
+      addBox(1.6, 0.9, 0.7, darkWood, w / 2 - 1.6, 0.45, d / 2 - 1.6, 0.4, [1.7, 0.9, 0.9])
+    } else if (type === 'gym') {
+      const courtMat = new THREE.MeshStandardMaterial({ color: 0xa88a5c, roughness: 0.7 })
+      const court = new THREE.Mesh(new THREE.BoxGeometry(w - 2.5, 0.08, d - 2.5), courtMat)
+      court.position.y = 0.16; court.receiveShadow = true
+      g.add(court)
+      const circ = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.06, 6, 28),
+        new THREE.MeshStandardMaterial({ color: 0xe8e6df, roughness: 0.8 }))
+      circ.rotation.x = Math.PI / 2; circ.position.y = 0.22
+      g.add(circ)
+      const matMat = new THREE.MeshStandardMaterial({ color: 0x2a4a8a, roughness: 0.9 })
+      addBox(2.6, 0.5, 1.1, matMat, -w / 2 + 2.2, 0.25, -d / 2 + 1.6, 0.2, [2.7, 1.2, 0.9])
+      addBox(2.6, 0.5, 1.1, matMat, -w / 2 + 2.2, 0.75, -d / 2 + 1.6, -0.15, [2.7, 1.2, 1.4])
+      const climbMat = new THREE.MeshStandardMaterial({ color: 0x8a7a5a, roughness: 0.9 })
+      addBox(4.5, 3.2, 0.25, climbMat, w / 2 - 2.6, 1.6, -d / 2 + 0.55, 0, [4.6, 0.5, 3.2])
+    } else { // lecture / default: desk rows facing the back wall
+      const deskMat = new THREE.MeshStandardMaterial({ color: 0x6e5636, roughness: 0.85 })
+      const rows = Math.max(2, Math.floor(d / 3.2))
+      for (let r = 0; r < rows; r++) {
+        const rz = -d / 2 + 2.2 + r * 2.3
+        const colsN = Math.max(2, Math.floor(w / 4.5))
+        for (let ci = 0; ci < colsN; ci++) {
+          const cx2 = colsN === 1 ? 0 : -w / 2 + 2.6 + ci * ((w - 5.2) / (colsN - 1))
+          addBox(1.7, 0.72, 0.65, deskMat, cx2, 0.36, rz, 0, null)
+          addBox(0.5, 0.48, 0.45, chairMat, cx2, 0.24, rz + 0.75, 0, null)
+        }
+        worldCollider(b, x, z, 0, rz + 0.4, w - 3.5, 2.1, 0.75, ry)
+      }
+      addBox(3.2, 1.05, 0.9, deskMat, 0, 0.53, -d / 2 + 0.95, 0, [3.3, 1.0, 1.05]) // lectern/podium desk
+    }
+  }
+
+  // Academic hall: hollow enterable shell + roof + windows + optional portico.
+  function hall({ x, z, ry, w, d, h, facade, roof = slateMat, roofH = 2.2, flat = false, signText = '', signSub = '', cols = 0, interior = 'lecture' }) {
     const g = new THREE.Group()
-    const mats = [facade, facade, flatRoofMat, flatRoofMat, facade, facade]
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats)
-    body.position.y = h / 2; body.castShadow = true; body.receiveShadow = true
-    g.add(body)
+    hollowWalls(b, {
+      cx: x, cz: z, ry, w, d, h, ext: facade, int: plasterCampus,
+      doors: [{ offset: 0, width: 1.9, height: 2.8 }],
+    })
     if (flat) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.35, d + 0.8), flatRoofMat)
       slab.position.y = h + 0.18; slab.castShadow = true
@@ -1182,10 +1482,7 @@ function buildCampus(scene) {
     windowRow2(g, w, h * 0.72, nWin, d / 2 + 0.04)
     if (h > 6) windowRow2(g, w, h * 0.38, nWin, d / 2 + 0.04)
     windowRow2(g, w, h * 0.55, nWin, -d / 2 - 0.04)
-    // door
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.8, 0.16), woodDark)
-    door.position.set(0, 1.4, d / 2 + 0.06)
-    g.add(door)
+    // real doorway is in the hollow shell; stone lintel above it
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.35, 0.3), trimStone)
     lintel.position.set(0, 3.0, d / 2 + 0.1)
     g.add(lintel)
@@ -1219,23 +1516,60 @@ function buildCampus(scene) {
       s.position.set(0, h - 1.55, d / 2 + 0.07)
       g.add(s)
     }
+    furnishHall(g, interior, w, d, x, z, ry)
     b.add(g, x, 0, z, ry)
-    b.collider(x, z, w, d, h + (flat ? 0.4 : roofH), ry)
     return g
   }
 
   // ---- Memorial Hall + Clock Tower (north) ----
   {
     const g = new THREE.Group()
-    const hallBody = new THREE.Mesh(new THREE.BoxGeometry(26, 8, 10), [brickA, brickA, flatRoofMat, flatRoofMat, brickA, brickA])
-    hallBody.position.set(0, 4, -3); hallBody.castShadow = true; hallBody.receiveShadow = true
-    g.add(hallBody)
+    // enterable hall body (centre world z=-35) with twin side doors; the
+    // tower shaft in front of it stays solid
+    hollowWalls(b, {
+      cx: 0, cz: -35, ry: 0, w: 26, d: 10, h: 8, ext: brickA, int: plasterCampus,
+      doors: [
+        { offset: -7, width: 1.7, height: 2.7 },
+        { offset: 7, width: 1.7, height: 2.7 },
+      ],
+    })
     const hallRoof = prismRoof(26.8, 10.8, 2.6, slateMat); hallRoof.position.set(0, 8, -3); g.add(hallRoof)
     windowRow2(g, 24, 5.9, 8, 2.04)
     windowRow2(g, 24, 2.9, 8, 2.04)
     windowRow2(g, 24, 4.4, 8, -8.04)
     const hsign = signMesh('MEMORIAL HALL', 'WESTFIELD UNIVERSITY', 8.5)
     hsign.position.set(0, 6.72, 2.07); g.add(hsign)
+    // hall interior: stage at the back, lecture desks in two banks either side of the tower shaft
+    {
+      const deskMat = new THREE.MeshStandardMaterial({ color: 0x6e5636, roughness: 0.85 })
+      const stage = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 2.4), woodDark)
+      stage.position.set(0, 0.25, -6.6); stage.castShadow = true; stage.receiveShadow = true
+      g.add(stage)
+      worldCollider(b, 0, -32, 0, -6.6, 12.1, 2.5, 0.55, 0)
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.25, 0.8), deskMat)
+      podium.position.set(0, 0.62, -6.4); podium.castShadow = true
+      g.add(podium)
+      for (const rz of [-3.6, -1.2]) {
+        for (const dx of [-9.5, -5.5, 5.5, 9.5]) {
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.72, 0.65), deskMat)
+          desk.position.set(dx, 0.36, rz); desk.castShadow = true
+          g.add(desk)
+          const chair = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.45), deskMat)
+          chair.position.set(dx, 0.25, rz + 0.72); chair.castShadow = true
+          g.add(chair)
+          worldCollider(b, 0, -32, dx, rz, 1.85, 0.8, 0.75, 0)
+        }
+      }
+      // side entrance steps (visual, aligned with the twin door openings)
+      for (const sx of [-7, 7]) {
+        for (let i = 0; i < 3; i++) {
+          const st = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.2, 0.75), trimStone)
+          st.position.set(sx, 0.1 + i * 0.2, 2.5 + (2 - i) * 0.55)
+          st.castShadow = true; st.receiveShadow = true
+          g.add(st)
+        }
+      }
+    }
     // tower shaft
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(5.6, 17, 5.6), [stoneF, stoneF, flatRoofMat, flatRoofMat, stoneF, stoneF])
     shaft.position.set(0, 8.5, 3.2); shaft.castShadow = true; shaft.receiveShadow = true
@@ -1275,23 +1609,31 @@ function buildCampus(scene) {
     door.position.set(0, 1.5, 6.05); g.add(door)
     stepsFront(g, 4.4, 6.1)
     b.add(g, 0, 0, -32)
-    b.collider(0, -35, 26, 11, 9)
     b.collider(0, -28.8, 6.4, 6.4, 17)
   }
 
-  hall({ x: -28, z: -6, ry: Math.PI / 2, w: 26, d: 12, h: 9, facade: brickB, roof: slateMat, roofH: 2.6, signText: 'LIBRARY', signSub: 'READING ROOM · EST 1892', cols: 6 })
-  hall({ x: 28, z: -6, ry: -Math.PI / 2, w: 20, d: 11, h: 10, facade: modernF, flat: true, signText: 'SCIENCE BLOCK', signSub: 'LABORATORIES' })
-  hall({ x: -25, z: -29, ry: 0, w: 18, d: 8, h: 7, facade: dormF, roof: tileMat, roofH: 2.0, signText: 'NORTH DORMITORY', signSub: '' })
-  hall({ x: -26, z: 22, ry: Math.PI, w: 18, d: 8, h: 7, facade: dormF, roof: tileMat, roofH: 2.0, signText: 'SOUTH DORMITORY', signSub: '' })
-  hall({ x: 25, z: 25, ry: Math.PI, w: 18, d: 9, h: 8, facade: brickA, roof: slateMat, roofH: 2.4, signText: 'ARTS & HUMANITIES', signSub: '', cols: 4 })
-  hall({ x: -36, z: 12.5, ry: Math.PI / 2, w: 11, d: 8, h: 7.5, facade: modernF, flat: true, signText: 'GYMNASIUM', signSub: 'SPORTS HALL' })
+  hall({ x: -28, z: -6, ry: Math.PI / 2, w: 26, d: 12, h: 9, facade: brickB, roof: slateMat, roofH: 2.6, signText: 'LIBRARY', signSub: 'READING ROOM · EST 1892', cols: 6, interior: 'library' })
+  hall({ x: 28, z: -6, ry: -Math.PI / 2, w: 20, d: 11, h: 10, facade: modernF, flat: true, signText: 'SCIENCE BLOCK', signSub: 'LABORATORIES', interior: 'lab' })
+  hall({ x: -25, z: -29, ry: 0, w: 18, d: 8, h: 7, facade: dormF, roof: tileMat, roofH: 2.0, signText: 'NORTH DORMITORY', signSub: '', interior: 'dorm' })
+  hall({ x: -26, z: 22, ry: Math.PI, w: 18, d: 8, h: 7, facade: dormF, roof: tileMat, roofH: 2.0, signText: 'SOUTH DORMITORY', signSub: '', interior: 'dorm' })
+  hall({ x: 25, z: 25, ry: Math.PI, w: 18, d: 9, h: 8, facade: brickA, roof: slateMat, roofH: 2.4, signText: 'ARTS & HUMANITIES', signSub: '', cols: 4, interior: 'lecture' })
+  hall({ x: -36, z: 12.5, ry: Math.PI / 2, w: 11, d: 8, h: 7.5, facade: modernF, flat: true, signText: 'GYMNASIUM', signSub: 'SPORTS HALL', interior: 'gym' })
 
   // ---- Lecture rotunda (NE) ----
   {
     const g = new THREE.Group()
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 6.5, 20), stoneF)
+    const rry = Math.atan2(-26, 27)
+    const drumMat = stoneF.clone(); drumMat.side = THREE.DoubleSide
+    // open drum wall with a real doorway gap at local +Z (theta 0)
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 6.5, 24, 1, true, 0.18, Math.PI * 2 - 0.36), drumMat)
     drum.position.y = 3.25; drum.castShadow = true; drum.receiveShadow = true
     g.add(drum)
+    const drumLintel = new THREE.Mesh(new THREE.CylinderGeometry(5.55, 5.72, 3.6, 6, 1, true, Math.PI * 2 - 0.18, 0.36), drumMat)
+    drumLintel.position.y = 4.7; drumLintel.castShadow = true
+    g.add(drumLintel)
+    const rotFloor = new THREE.Mesh(new THREE.CylinderGeometry(5.7, 5.7, 0.14, 24), trimStone)
+    rotFloor.position.y = 0.07; rotFloor.receiveShadow = true
+    g.add(rotFloor)
     const cornice = new THREE.Mesh(new THREE.TorusGeometry(5.65, 0.28, 8, 28), trimStone)
     cornice.rotation.x = Math.PI / 2; cornice.position.y = 6.6; cornice.castShadow = true
     g.add(cornice)
@@ -1301,8 +1643,6 @@ function buildCampus(scene) {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), copperMat)
     dome.position.y = 9.4; dome.castShadow = true
     g.add(dome)
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.9, 0.2), woodDark)
-    door.position.set(0, 1.45, 5.75); g.add(door)
     g.add((() => { const s = signMesh('LECTURE HALL', '', 4.4); s.position.set(0, 4.1, 5.78); return s })())
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2
@@ -1313,27 +1653,53 @@ function buildCampus(scene) {
       g.add(win)
     }
     stepsFront(g, 3.2, 5.8)
-    b.add(g, 26, 0, -27, Math.atan2(-26, 27))
-    b.collider(26, -27, 12, 12, 6.5)
+    // interior: podium + two lecture desk rows facing it
+    {
+      const deskMat = new THREE.MeshStandardMaterial({ color: 0x6e5636, roughness: 0.85 })
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.15, 1.0), woodDark)
+      podium.position.set(0, 0.58, -3.9); podium.castShadow = true
+      g.add(podium)
+      worldCollider(b, 26, -27, 0, -3.9, 1.8, 1.1, 1.15, rry)
+      for (const rz of [-1.3, -2.7]) {
+        for (const dx of [-3, 0, 3]) {
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.72, 0.65), deskMat)
+          desk.position.set(dx, 0.36, rz); desk.rotation.y = -dx * 0.06; desk.castShadow = true
+          g.add(desk)
+          worldCollider(b, 26, -27, dx, rz, 1.85, 0.8, 0.75, rry)
+        }
+      }
+    }
+    b.add(g, 26, 0, -27, rry)
+    // arc wall colliders (segment AABBs around the circle, gap at the door)
+    for (const deg of [60, 120, 180, 240, 300]) {
+      const a = (deg * Math.PI) / 180, R = 5.65, half = 0.3
+      const p1 = localToWorld(26, -27, Math.sin(a - half) * R, Math.cos(a - half) * R, rry)
+      const p2 = localToWorld(26, -27, Math.sin(a + half) * R, Math.cos(a + half) * R, rry)
+      b.collider((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, Math.abs(p2[0] - p1[0]) + 0.55, Math.abs(p2[1] - p1[1]) + 0.55, 6.5, 0)
+    }
+    b.interiors.push({ cx: 26, cz: -27, w: 11.6, d: 11.6, ry: rry, top: 6.5 })
   }
 
   // ---- Student Union (SW of south path) ----
   {
     const g = new THREE.Group()
-    const body = new THREE.Mesh(new THREE.BoxGeometry(16, 5.2, 9), [stoneF, stoneF, flatRoofMat, flatRoofMat, stoneF, stoneF])
-    body.position.y = 2.6; body.castShadow = true; body.receiveShadow = true
-    g.add(body)
+    hollowWalls(b, {
+      cx: -13, cz: 32, ry: Math.PI, w: 16, d: 9, h: 5.2, ext: stoneF, int: plasterCampus,
+      doors: [{ offset: 0, width: 1.9, height: 2.7 }],
+    })
     const slab = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.3, 9.8), flatRoofMat)
     slab.position.y = 5.35; slab.castShadow = true
     g.add(slab)
-    // glass front (local +z, faces north after ry=PI)
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(13, 2.8, 0.14),
-      new THREE.MeshBasicMaterial({ color: 0x2b3f4a }))
-    glass.position.set(0, 1.9, 4.55)
-    g.add(glass)
-    for (let i = 0; i < 5; i++) {
+    // glass front panels either side of the real doorway (local +z, faces north after ry=PI)
+    const glassMat = new THREE.MeshBasicMaterial({ color: 0x2b3f4a })
+    for (const px of [-3.725, 3.725]) {
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(5.55, 2.8, 0.14), glassMat)
+      glass.position.set(px, 1.9, 4.55)
+      g.add(glass)
+    }
+    for (const px of [-5.2, -2.6, 2.6, 5.2]) {
       const mull = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.8, 0.18), trimStone)
-      mull.position.set(-5.2 + i * 2.6, 1.9, 4.58)
+      mull.position.set(px, 1.9, 4.58)
       g.add(mull)
     }
     const awning = new THREE.Mesh(new THREE.BoxGeometry(13.4, 0.12, 1.9),
@@ -1342,11 +1708,29 @@ function buildCampus(scene) {
     g.add(awning)
     const s = signMesh('STUDENT UNION', 'CAFÉ · BOOKSHOP', 7)
     s.position.set(0, 4.18, 4.56); g.add(s)
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.6, 0.16), winDark)
-    door.position.set(0, 1.3, 4.6); g.add(door)
     stepsFront(g, 5, 4.6)
+    // interior: serving counter along the back, shelf, two round tables
+    {
+      const counterMat = new THREE.MeshStandardMaterial({ color: 0x7a6a52, roughness: 0.8 })
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.0, 0.85), counterMat)
+      counter.position.set(0, 0.5, -3.1); counter.castShadow = true
+      g.add(counter)
+      worldCollider(b, -13, 32, 0, -3.1, 6.6, 0.95, 1.0, Math.PI)
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(5, 2.0, 0.45), woodDark)
+      shelf.position.set(-4.5, 1.0, -4.1); shelf.castShadow = true
+      g.add(shelf)
+      worldCollider(b, -13, 32, -4.5, -4.1, 5.1, 0.6, 2.0, Math.PI)
+      for (const tx of [-3.5, 3.5]) {
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.07, 16), counterMat)
+        top.position.set(tx, 0.74, -0.8); top.castShadow = true
+        g.add(top)
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.72, 8), counterMat)
+        stem.position.set(tx, 0.36, -0.8)
+        g.add(stem)
+        worldCollider(b, -13, 32, tx, -0.8, 1.5, 1.5, 0.78, Math.PI)
+      }
+    }
     b.add(g, -13, 0, 32, Math.PI)
-    b.collider(-13, 32, 16.4, 9.4, 5.2)
   }
 
   // ---- Fountain plaza centrepiece ----
@@ -1913,7 +2297,7 @@ function buildCampus(scene) {
   return res
 }
 
-export const MAP_SCALE = 1.35
+export const MAP_SCALE = 1.55
 
 function scaleMapWorld(res, S) {
   res.group.scale.setScalar(S)
@@ -1922,6 +2306,7 @@ function scaleMapWorld(res, S) {
     if (c.top !== undefined) c.top *= S
   }
   for (const p of res.spawnPoints) { p.x *= S; p.z *= S }
+  for (const zn of res.interiors || []) { zn.cx *= S; zn.cz *= S; zn.w *= S; zn.d *= S; zn.top *= S }
   const bd = res.bounds
   bd.minX *= S; bd.maxX *= S; bd.minZ *= S; bd.maxZ *= S
   res.playerSpawn.x *= S; res.playerSpawn.z *= S

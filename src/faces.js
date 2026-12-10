@@ -219,9 +219,10 @@ export function makeHeadTexture(source, slotIndex = 0) {
 
   // the face photo at the centre-front, top corners rounded into the skin
   if (source && (source.width || source.naturalWidth)) {
-    // Wider + vertically squashed: compensates sphere pole compression so
-    // eyes/mouth land on the front hemisphere at a natural size.
-    const fw = 440, fh = 360, fx = W / 2 - fw / 2, fy = 78
+    // Photo-dominant: fills most of the front hemisphere. Wider + vertically
+    // squashed to compensate sphere pole compression so eyes/mouth land on
+    // the front at a natural, readable size.
+    const fw = 492, fh = 392, fx = W / 2 - fw / 2, fy = 66
     ctx.save()
     ctx.beginPath()
     if (ctx.roundRect) ctx.roundRect(fx, fy, fw, fh, 80)

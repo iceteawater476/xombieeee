@@ -13,7 +13,6 @@ const GEO = {
   torso: new THREE.CylinderGeometry(0.205, 0.165, 0.56, 14),
   neck: new THREE.CylinderGeometry(0.055, 0.072, 0.16, 10),
   headBall: new THREE.SphereGeometry(0.165, 28, 20),
-  hairCap: new THREE.SphereGeometry(0.172, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.30),
   ear: new THREE.SphereGeometry(0.045, 10, 8),
   upperArm: new THREE.CylinderGeometry(0.064, 0.052, 0.32, 10),
   foreArm: new THREE.CylinderGeometry(0.052, 0.040, 0.30, 10),
@@ -48,8 +47,8 @@ export function setFaceTextures(textures) {
   faceMaterials = textures.map((tex, idx) => {
     const headTex = makeHeadTexture(tex.image || null, idx)
     return new THREE.MeshStandardMaterial({
-      map: headTex, roughness: 0.82, metalness: 0,
-      emissive: 0x777777, emissiveMap: headTex, emissiveIntensity: 0.38,
+      map: headTex, roughness: 0.78, metalness: 0,
+      emissive: 0x777777, emissiveMap: headTex, emissiveIntensity: 0.22,
     })
   })
 }
@@ -92,10 +91,10 @@ const ball = (mat, sx, sy, sz, x = 0, y = 0, z = 0, cast = true) => {
 }
 
 export const ZOMBIE_TYPES = {
-  walker: { hp: 100, speed: 2.0, scale: 0.96, damage: 13, score: 100, reach: 1.8 },
-  runner: { hp: 75, speed: 4.1, scale: 0.92, damage: 11, score: 150, reach: 1.85 },
-  brute: { hp: 560, speed: 1.55, scale: 1.42, damage: 30, score: 350, reach: 2.4 },
-  crawler: { hp: 60, speed: 2.9, scale: 0.78, damage: 9, score: 150, reach: 1.6 },
+  walker: { hp: 100, speed: 2.3, scale: 0.96, damage: 16, score: 100, reach: 1.8 },
+  runner: { hp: 75, speed: 4.6, scale: 0.92, damage: 14, score: 150, reach: 1.85 },
+  brute: { hp: 560, speed: 1.8, scale: 1.42, damage: 38, score: 350, reach: 2.4 },
+  crawler: { hp: 60, speed: 3.3, scale: 0.78, damage: 12, score: 150, reach: 1.6 },
 }
 
 let nextId = 1
@@ -108,6 +107,7 @@ export class Zombie {
     this.def = def
     this.maxHp = def.hp
     this.hp = def.hp
+    this.dmg = def.damage
     this.speed = def.speed * (0.9 + Math.random() * 0.25)
     this.scale = def.scale * (0.94 + Math.random() * 0.12)
     this.state = 'rising'
@@ -170,19 +170,8 @@ export class Zombie {
     head.scale.set(0.95 * bruteScale, 1.14 * bruteScale, 1.02 * bruteScale)
     head.castShadow = true
     headPivot.add(head)
-    const hair = new THREE.Mesh(GEO.hairCap, hairMat)
-    hair.position.set(0, 0.142, -0.012)
-    hair.scale.set(0.99 * bruteScale, 1.18 * bruteScale, 1.07 * bruteScale)
-    hair.castShadow = true
-    headPivot.add(hair)
-    const nose = ball(skin, 0.028, 0.045, 0.032, 0, 0.075, 0.148, false)
-    headPivot.add(nose)
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(GEO.ear, skin)
-      ear.scale.set(0.55, 1, 0.75)
-      ear.position.set(s * 0.152 * bruteScale, 0.11, 0)
-      headPivot.add(ear)
-    }
+    // No 3D nose/ears/hair cap: the photo itself is the face (painted ears and
+    // hair are baked into the head texture), so nothing covers the picture.
 
     // Arms: shoulder pivots with ball joints, tapered sleeves, skin forearms,
     // and hands with individual fingers + thumbs.
@@ -329,11 +318,11 @@ export class Zombie {
     // Aggression: lunges when closing in + pack speed near allies.
     this.lungeCd -= dt
     if (this.lungeT > 0) this.lungeT -= dt
-    if (!attacking && this.lungeT <= 0 && dist > reach && dist < 3.6 && this.lungeCd <= 0) {
+    if (!attacking && this.lungeT <= 0 && dist > reach && dist < 4.2 && this.lungeCd <= 0) {
       this.lungeT = 0.38
-      this.lungeCd = 2 + Math.random() * 1.8
+      this.lungeCd = 1.4 + Math.random() * 1.2
     }
-    let speedMult = this.lungeT > 0 ? 2.15 : 1
+    let speedMult = this.lungeT > 0 ? 2.3 : 1
     if (others) {
       let near = 0
       for (const o of others) {
@@ -416,10 +405,10 @@ export class Zombie {
     // melee attack — faster cadence for runners/crawlers
     this.attackCd -= dt
     if (attacking && this.attackCd <= 0 && dist < reach + 0.45) {
-      this.attackCd = this.type === 'brute' ? 1.05
-        : this.def.speed > 3.4 ? 0.55
-        : this.def.speed > 2.4 ? 0.7 : 0.85
-      return { hitPlayer: this.def.damage, from: g.position.clone() }
+      this.attackCd = this.type === 'brute' ? 0.9
+        : this.def.speed > 3.4 ? 0.48
+        : this.def.speed > 2.4 ? 0.6 : 0.7
+      return { hitPlayer: this.dmg, from: g.position.clone() }
     }
     return null
   }
